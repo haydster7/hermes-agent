@@ -460,10 +460,14 @@ async def reload_mcp(connection, ref, params):
     # Refuse only a reload whose own work did not take effect: a call that names the revision the session
     # already holds has nothing left to load, and refusing it leaves a client that acknowledges on
     # ``reloaded`` retrying a parked server at poll rate with no way to close the handshake (#141769).
-    if (failed and session != 'applied' and not (result.get('removed') or result['added'])
+    # A server whose browser sign-in is still running was deliberately not connected (the sign-in
+    # reconnects it when it lands): it stays under ``unavailable`` but does not make the reload a failure.
+    blocking = await asyncio.to_thread(_in_profile_scope, home, lambda: [
+        name for name in failed if not discovery._signin_in_progress(name)])
+    if (blocking and session != 'applied' and not (result.get('removed') or result['added'])
             and params.get('rev') != held_rev):
         raise AuthorityRefusal('mcp_servers_unavailable', field='mcp_servers',
-                               detail=f'{_OPT_OUT_DETAIL.get((consent, opted_out), "")}did not connect: {", ".join(failed)}')
+                               detail=f'{_OPT_OUT_DETAIL.get((consent, opted_out), "")}did not connect: {", ".join(blocking)}')
     changed = ', '.join(f'{k}: {", ".join(v)}' for k, v in result.items() if v) or 'no server changes'
     note = {'applied': '; this chat\'s tools changed for its next turn',
             'busy': '; this chat is busy: its new tools apply once the turn finishes and reload runs again '

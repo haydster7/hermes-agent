@@ -84,6 +84,15 @@ def _connect_cooldown_active(server_name: str) -> bool:
     return deadline is not None and time.monotonic() < deadline
 
 
+def _signin_in_progress(server_name: str) -> bool:
+    """A browser sign-in for this profile's *server_name* is running. A background connect would build
+    or reuse that sign-in's OAuth provider and wait on the lock it holds until the browser answers, for
+    the whole connect timeout; the sign-in reconnects the server itself when it lands."""
+    from tools.connectors.mcp_oauth import signin_in_progress  # health: allow PLC0415 -- connectors imports mcp
+
+    return signin_in_progress(str(get_hermes_home().expanduser().resolve(strict=False)), server_name)
+
+
 def _owner_scope_home() -> Optional[Path]:
     """The profile home whose secret scope MCP credential reads must resolve under, or None for a
     single-profile process (scope key ``None``).
@@ -379,10 +388,10 @@ def _select_new_servers(servers: dict[str, dict]) -> dict[str, dict]:
             k: v for k, v in servers.items()
             if keys[k] not in _store.servers and keys[k] not in _store.connecting
             and keys[k] not in _store.lazy_configs
-            and mcp_server_enabled(v) and not _connect_cooldown_active(k)}
+            and mcp_server_enabled(v) and not _connect_cooldown_active(k) and not _signin_in_progress(k)}
         stale_cached = [_store.servers[keys[k]] for k, v in servers.items()
                         if keys[k] in _store.servers and mcp_server_enabled(v)
-                        and getattr(_store.servers[keys[k]], "session", None) is None]
+                        and getattr(_store.servers[keys[k]], "session", None) is None and not _signin_in_progress(k)]
         for srv_name in new_servers:
             _store.connecting.add(keys[srv_name])
             _store.scope_keys[keys[srv_name]] = current_scope
@@ -668,7 +677,8 @@ def _unregistered(wanted: set[str], scope) -> set[str]:
 
 
 def _awaiting_connect(wanted: set[str], scope) -> list[str]:
-    return sorted(name for name in _unregistered(wanted, scope) if not _connect_cooldown_active(name))
+    return sorted(name for name in _unregistered(wanted, scope)
+                  if not _connect_cooldown_active(name) and not _signin_in_progress(name))
 
 
 def retry_mcp_connections_now() -> None:

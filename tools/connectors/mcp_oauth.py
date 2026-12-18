@@ -131,6 +131,13 @@ def supersede_attempt(hermes_home: str, server_name: str, flow) -> None:
         cancel_attempt(older)
 
 
+def signin_in_progress(hermes_home: str, server_name: str) -> bool:
+    """True while a browser sign-in for this profile's *server_name* still has a live worker."""
+    with _COMMIT_GUARD:
+        flow = _ACTIVE.get((hermes_home, server_name))
+    return flow is not None and not flow.worker_done
+
+
 _SERVER_LOCKS_GUARD = threading.Lock()
 _SERVER_LOCKS: dict[tuple[str, str], threading.RLock] = {}
 

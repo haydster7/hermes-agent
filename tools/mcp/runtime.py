@@ -207,6 +207,8 @@ def reconnect_mcp_server(server_name: str) -> bool:
 
 def wake_disconnected_mcp_servers(*, timeout: float = 15.0) -> list[str]:
     """Signal reconnect and wait in parallel for configured live tasks in the current scope whose session is None."""
+    from tools.mcp.manager import _signin_in_progress  # health: allow PLC0415 -- avoid discovery<->runtime cycle
+
     scope = _models._mcp_registry_scope()
     with _store.lock:
         parked = [
@@ -214,6 +216,7 @@ def wake_disconnected_mcp_servers(*, timeout: float = 15.0) -> list[str]:
             for key, srv in _store.servers.items()
             if _store.scope_keys.get(key) == scope and getattr(srv, "session", None) is None
         ]
+    parked = [(name, srv) for name, srv in parked if not _signin_in_progress(name)]  # it reconnects on landing
     if not parked:
         return []
     if len(parked) == 1:
