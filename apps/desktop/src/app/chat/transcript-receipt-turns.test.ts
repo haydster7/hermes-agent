@@ -259,3 +259,93 @@ describe('a refreshed page that holds the live turn whole', () => {
     expect(count(merged, 'late answer')).toBe(1)
   })
 })
+
+// A long steered turn starts before the newest page: the page holds the turn from part-way through
+// its first stretch, so the whole-turn drop above never fires. Every live bubble after a steer stayed
+// beside the page's stored copy, and the text after each steer drew twice.
+describe('a steered turn longer than the newest page', () => {
+  const receipt: PersistedTurn = {
+    row_ids: [30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40],
+    complete: true,
+    user_row_id: 30,
+    user_row_ids: [30, 35, 38],
+    final_assistant_row_id: 40,
+    submission_id: 'sub-long'
+  }
+
+  const stored = [
+    ...olderTurn(1, 'old-a'),
+    user(30, 'fix the chat order'),
+    narration(31, 'reading the logs', 'long-1'),
+    tool(32, 'long-1'),
+    narration(33, 'writing the patch', 'long-2'),
+    tool(34, 'long-2'),
+    user(35, 'merge it when green'),
+    narration(36, 'checked the build', 'long-3'),
+    tool(37, 'long-3'),
+    user(38, 'then open the installer'),
+    narration(39, 'downloading now', 'long-4'),
+    answer(40, 'all done')
+  ]
+
+  // The live window: the prompt and both steers bound by the receipt, every sealed bubble unstored.
+  const window = [
+    ...toChatMessages(olderTurn(1, 'old-a')),
+    live('user-sub-long', 'user', 'fix the chat order', { rowId: 30 }),
+    live('assistant-stream-a', 'assistant', 'reading the logs', { interim: true }),
+    live('assistant-stream-b', 'assistant', 'writing the patch', { interim: true }),
+    live('user-steer-1', 'user', 'merge it when green', { rowId: 35 }),
+    live('assistant-stream-c', 'assistant', 'checked the build', { interim: true }),
+    live('user-steer-2', 'user', 'then open the installer', { rowId: 38 }),
+    live('assistant-stream-d', 'assistant', 'downloading now', { interim: true }),
+    live('assistant-stream-e', 'assistant', 'all done', {
+      rowId: 40,
+      durableComplete: true,
+      persistedTurn: receipt
+    })
+  ]
+
+  // The newest page opens inside the turn's first stretch (row 33): it misses the turn's first row.
+  const page = toChatMessages(stored.slice(stored.findIndex(row => row.id === 33)))
+
+  const order = [
+    'fix the chat order',
+    'reading the logs',
+    'writing the patch',
+    'merge it when green',
+    'checked the build',
+    'then open the installer',
+    'downloading now',
+    'all done'
+  ]
+
+  it('draws everything after a steer once', () => {
+    const merged = texts(graftRefreshedTailOntoBackfill(page, window))
+
+    for (const text of order) {
+      expect(count(merged, text), text).toBe(1)
+    }
+  })
+
+  it('keeps the turn in order, the live first stretch above the first steer', () => {
+    const merged = texts(graftRefreshedTailOntoBackfill(page, window))
+    const positions = order.map(text => merged.indexOf(text))
+
+    expect(positions).toEqual([...positions].sort((a, b) => a - b))
+  })
+
+  it('leaves the live turn alone when the page does not reach its end yet', () => {
+    // A stale page: it holds the first steer but stops before the turn's last row.
+    const stale = toChatMessages(
+      stored.slice(
+        stored.findIndex(row => row.id === 33),
+        stored.findIndex(row => row.id === 38)
+      )
+    )
+
+    const merged = texts(graftRefreshedTailOntoBackfill(stale, window))
+
+    expect(count(merged, 'downloading now')).toBe(1)
+    expect(count(merged, 'all done')).toBe(1)
+  })
+})

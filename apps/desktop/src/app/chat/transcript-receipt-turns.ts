@@ -137,6 +137,127 @@ function receiptTurnIndices(
   return windowTurnIndices(window, end, bounds.first, bounds.last, bounds.receipt)
 }
 
+/**
+ * A steered turn longer than the page.
+ *
+ * `receiptTurnIndices` drops the window's live copy only when the page holds
+ * the turn's FIRST row. A long steered turn starts before the newest page, so
+ * it was never dropped: every sealed live bubble (no stored id) stayed beside
+ * the page's copy, and the text after each steer drew twice.
+ *
+ * The page is a contiguous run of the newest rows, so once it holds one of the
+ * turn's steer rows and reaches the turn's last row, it holds everything from
+ * that steer on. The window's rows from that steer bubble to the receipt bubble
+ * are then the page's to draw. Returns those indices and the steer's row id, or
+ * null when the identity is incomplete or nothing after the steer is live
+ * (nothing is dropped).
+ */
+function steeredTail(
+  window: ChatMessage[],
+  end: number,
+  pageRows: Set<number>,
+  replyRows: Set<number>
+): null | { indices: number[]; steerRow: number; receipt: PersistedTurn } {
+  const bounds = receiptBounds(window[end])
+
+  if (
+    !bounds ||
+    pageRows.has(bounds.first) ||
+    Math.max(...pageRows) < bounds.last ||
+    !pageHoldsTheReply(window[end], bounds.last, replyRows)
+  ) {
+    return null
+  }
+
+  const steerRow = receiptUserRowIds(bounds.receipt)
+    .slice(1)
+    .find(id => pageRows.has(id))
+
+  if (steerRow === undefined) {
+    return null
+  }
+
+  const start = window.findLastIndex(
+    (message, index) => index <= end && message.role === 'user' && message.rowId === steerRow
+  )
+
+  if (start < 0) {
+    return null
+  }
+
+  const indices: number[] = []
+
+  for (let index = start; index <= end; index += 1) {
+    if (isLocalSystemNotice(window[index])) {
+      continue
+    }
+
+    if (transcriptRowIds(window[index]).some(id => id < steerRow || id > bounds.last)) {
+      return null
+    }
+
+    indices.push(index)
+  }
+
+  // Only a live (unstored) bubble after the steer is a second copy. When the
+  // window already draws that stretch from stored rows (an earlier refresh),
+  // the row-id merge pairs it with the page and nothing must be dropped.
+  if (!indices.some(index => window[index].role === 'assistant' && !transcriptRowIds(window[index]).length)) {
+    return null
+  }
+
+  return { indices, steerRow, receipt: bounds.receipt }
+}
+
+/**
+ * The other half of `steeredTail`. Before the steer the page holds only the
+ * tail of the turn's first stretch (the page boundary cut it), while the
+ * window drew that stretch whole and live. Keep the window's copy and
+ * drop the page's partial one: rows of the receipt older than the steer. Only
+ * when the window really holds a live bubble there, so nothing is lost.
+ */
+export function dropPageRowsBeforeALiveSteer(window: ChatMessage[], page: ChatMessage[]): ChatMessage[] {
+  const pageRows = new Set(page.flatMap(transcriptRowIds))
+
+  if (!pageRows.size) {
+    return page
+  }
+
+  const replyRows = pageReplyRows(page)
+  const drop = new Set<number>()
+
+  window.forEach((message, end) => {
+    if (!message.persistedTurn || message.pending) {
+      return
+    }
+
+    const tail = steeredTail(window, end, pageRows, replyRows)
+    const prompt = tail ? receiptPromptIndex(window, tail.receipt, tail.indices[0] - 1) : -1
+
+    if (!tail || prompt < 0) {
+      return
+    }
+
+    const liveBefore = window
+      .slice(prompt + 1, tail.indices[0])
+      .some(row => row.role === 'assistant' && transcriptRowIds(row).length === 0)
+
+    if (!liveBefore) {
+      return
+    }
+
+    tail.receipt.row_ids.filter(id => isRowId(id) && id < tail.steerRow).forEach(id => drop.add(id))
+  })
+
+  const partial = (message: ChatMessage) => {
+    const rows = transcriptRowIds(message)
+
+    return rows.length > 0 && rows.every(id => drop.has(id))
+  }
+
+  return drop.size && page.some(partial) ? page.filter(message => !partial(message)) : page
+}
+
 /** The window without the turns the page holds whole, and where their notices go. */
 export interface ReceiptTurnDrop {
   window: ChatMessage[]
@@ -205,7 +326,23 @@ export function dropReceiptTurnsThePageHolds(window: ChatMessage[], page: ChatMe
       return
     }
 
-    const indices = receiptTurnIndices(window, index, pageRows, replyRows)
+    const whole = receiptTurnIndices(window, index, pageRows, replyRows)
+    const tail = whole.length ? null : steeredTail(window, index, pageRows, replyRows)
+    const indices = whole.length ? whole : (tail?.indices ?? [])
+
+    // A steered tail: the live bubbles before the steer stay (the page holds
+    // only part of that stretch, see dropPageRowsBeforeALiveSteer). Their next
+    // stored row, the steer bubble, is dropped, so pin them in front of the
+    // page's copy of the steer instead of letting them slide to the end.
+    if (tail) {
+      const prompt = receiptPromptIndex(window, tail.receipt, tail.indices[0] - 1)
+
+      for (let at = prompt + 1; prompt >= 0 && at < tail.indices[0]; at += 1) {
+        if (!transcriptRowIds(window[at]).length) {
+          noticeAnchors.set(window[at].id, tail.steerRow)
+        }
+      }
+    }
 
     indices.forEach(at => dropped.add(at))
 

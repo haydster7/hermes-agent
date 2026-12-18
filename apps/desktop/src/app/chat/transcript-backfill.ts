@@ -17,6 +17,7 @@
 
 import {
   dropPageFoldsCutByTheBoundary,
+  dropPageRowsBeforeALiveSteer,
   dropPageRowsOfStoppedTurns,
   dropReceiptTurnsThePageHolds,
   swapPageRowsCutByTheBoundaryForLiveCopy
@@ -569,7 +570,11 @@ function mergeOverlappingTail(previous: ChatMessage[], refreshedTail: ChatMessag
     false
   )
 
-  const freshRows = dropPageRowsOfStoppedTurns(previous, dropPageFoldsCutByTheBoundary(previous, cut.page))
+  const freshRows = dropPageRowsBeforeALiveSteer(
+    previous,
+    dropPageRowsOfStoppedTurns(previous, dropPageFoldsCutByTheBoundary(previous, cut.page))
+  )
+
   const refreshedTrailing = place(freshRows, true)
 
   const stored = [...byRowId.entries()]
