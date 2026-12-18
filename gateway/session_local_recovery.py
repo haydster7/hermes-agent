@@ -139,7 +139,9 @@ def _promote_legacy_local_route(receipt, source, route):
 
 def _checked_entry(authority, receipt, source, route):
     """*receipt*'s entry, once its route, origin and stored identity are this authority's."""
-    if receipt['route'] != route and not _promote_legacy_local_route(receipt, source, route):
+    legacy_route = receipt['route']
+    promoted = legacy_route != route
+    if promoted and not _promote_legacy_local_route(receipt, source, route):
         raise ValueError('route mismatch')
     entry = SessionEntry.from_dict(receipt['entry'])
     # Older local receipts omitted the served profile from the origin. The receipt's
@@ -153,7 +155,10 @@ def _checked_entry(authority, receipt, source, route):
             or entry.origin.to_dict() != source.to_dict()):
         raise ValueError('entry mismatch')
     row = authority_persistence(authority).sessions.get(entry.session_id)
-    if row is None or (row.session_key, row.chat_id, row.user_id) != (route, source.chat_id, source.user_id):
+    # The standalone gateway that wrote a promoted receipt keyed the session row under the same
+    # legacy route; like the receipt, the row stays as written and is read as its namespaced twin.
+    keys = (route, legacy_route) if promoted else (route,)
+    if row is None or row.session_key not in keys or (row.chat_id, row.user_id) != (source.chat_id, source.user_id):
         raise ValueError('stored identity mismatch')
     return entry
 
