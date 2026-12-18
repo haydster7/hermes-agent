@@ -125,12 +125,27 @@ export async function resumeStoredRuntimeSession(
     const resolveProfile = deps.resolveProfile ?? defaultResolveProfile
     const profile = await resolveProfile(storedSessionId)
 
-    return deps.requestGateway<{ session_id: string }>('session.resume', {
-      session_id: storedSessionId,
-      source: 'desktop',
-      omit_messages: true,
-      ...(profile ? { profile } : {})
-    })
+    const resume = (named?: string) =>
+      deps.requestGateway<{ session_id: string }>('session.resume', {
+        session_id: storedSessionId,
+        source: 'desktop',
+        omit_messages: true,
+        ...(named ? { profile: named } : {})
+      })
+
+    try {
+      return await resume(profile)
+    } catch (error) {
+      // The resolved profile is a guess from cached rows. `not_found` means that profile's store
+      // has no such row, so it cannot be the owner (no fork risk): ask once more without it and
+      // let the socket route the id itself (a known attachment, the dialed profile, or its launch
+      // profile). Any other refusal is real.
+      if (!profile || !isSessionNotFoundError(error)) {
+        throw error
+      }
+
+      return resume()
+    }
   })
 
   return resumed?.session_id ?? null
