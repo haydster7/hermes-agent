@@ -67,12 +67,17 @@ export function slashMutation(command: string): { operation: string; payload: Re
   if (name === 'model') {
     // The server parses flags in any order, and `--session` is a no-op on the always
     // session-scoped mutation; one that is `--provider`'s value stays for the parser to refuse.
-    const [model, ...flags] = rest.filter((token, i) => token !== '--session' || rest[i - 1] === '--provider')
+    const tokens = rest.filter((token, i) => token !== '--session' || rest[i - 1] === '--provider')
 
-    if (!model || model.startsWith('-')) { return null }
+    // Without `--provider`, every remaining word is model text, as the server reads it: a model id
+    // may contain spaces (`Qwen3.8 Flash Next`). Any other flag stays on the exec path.
+    if (!tokens.includes('--provider')) {
+      return tokens.length && !tokens.some(token => token.startsWith('-'))
+        ? { operation: 'model', payload: { model: tokens.join(' ') } }
+        : null
+    }
 
-    if (!flags.length) { return { operation: 'model', payload: { model } } }
-    const pick = pickerModelMutation([model, ...flags].join(' '))
+    const pick = pickerModelMutation(tokens.join(' '))
 
     return pick ? { operation: 'model', payload: pick } : null
   }

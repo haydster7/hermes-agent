@@ -178,6 +178,15 @@ test('/model with --provider becomes the same canonical model mutation the CLI a
   expect(slashMutation('/model --provider openai')).toBeNull()
 })
 
+test('typed /model with a spaced model id and no --provider is one canonical model mutation', () => {
+  // A local OpenAI-compatible server may serve `Qwen3.8 Flash Next`; the server reads every
+  // non-flag word as model text, so the typed form must not fall through to slash.exec (refused).
+  expect(slashMutation('/model Qwen3.8 Flash Next')).toEqual({ operation: 'model', payload: { model: 'Qwen3.8 Flash Next' } })
+  expect(slashMutation('/model --session Qwen3.8 Flash Next')).toEqual({ operation: 'model', payload: { model: 'Qwen3.8 Flash Next' } })
+  expect(slashMutation('/model Qwen3.8 Flash Next --global')).toBeNull()
+  expect(slashMutation('/model Qwen3.8 Flash Next --once')).toBeNull()
+})
+
 test('a session.info fanout after a turn refreshes the CAS revision the next mutation presents', () => {
   const protocol = new CanonicalDesktopProtocol()
   protocol.result('session.resume', { session_id: 's' }, { session_id: 's', revision: 2, execution_generation: 1 })
