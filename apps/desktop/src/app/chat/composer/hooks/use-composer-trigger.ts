@@ -185,6 +185,11 @@ export function useComposerTrigger({
   // which is what lets Enter accept a completion in a free-text argument stage
   // without stealing prose from everyone who never touched the arrows.
   const [triggerActiveExplicit, setTriggerActiveExplicit] = useState(false)
+  // The pointer lit the highlight. Enter's row pick honours it like an arrowed
+  // one (the lit row is what Enter takes), but it does not open a free-text
+  // argument stage to completion: a list that opens under a resting pointer
+  // must not swap prose for a row.
+  const [triggerActiveHovered, setTriggerActiveHovered] = useState(false)
   const [triggerItems, setTriggerItems] = useState<readonly Unstable_TriggerItem[]>([])
   // Set synchronously in keydown when the open trigger popover consumes a
   // navigation/control key (Arrow/Enter/Tab/Escape). The subsequent keyup must
@@ -198,6 +203,7 @@ export function useComposerTrigger({
   const resetTriggerActive = useCallback(() => {
     setTriggerActive(0)
     setTriggerActiveExplicit(false)
+    setTriggerActiveHovered(false)
   }, [])
 
   // A `/` source with no adapter offers no menu (the onboarding chat before its setup ends).
@@ -318,6 +324,11 @@ export function useComposerTrigger({
   const moveTriggerActive = (delta: number) => {
     setTriggerActiveExplicit(true)
     setTriggerActive(idx => (idx + delta + triggerItems.length) % triggerItems.length)
+  }
+
+  const hoverTriggerActive = (index: number) => {
+    setTriggerActiveHovered(true)
+    setTriggerActive(index)
   }
 
   useEffect(() => {
@@ -531,14 +542,16 @@ export function useComposerTrigger({
     ascendTriggerPath,
     closeTrigger,
     commitTypedSlashDirective,
+    hoverTriggerActive,
     moveTriggerActive,
     refreshTrigger,
     replaceTriggerWithChip,
-    setTriggerActive,
     slashFreeTextArgStage,
     trigger,
     triggerActive,
     triggerActiveExplicit,
+    // The row Enter takes is the one the user lit, by arrow or pointer.
+    triggerActivePicked: triggerActiveExplicit || triggerActiveHovered,
     triggerItems,
     triggerKeyConsumedRef,
     triggerLoading

@@ -767,14 +767,15 @@ export function ChatBar({
     ascendTriggerPath,
     closeTrigger,
     commitTypedSlashDirective,
+    hoverTriggerActive,
     moveTriggerActive,
     refreshTrigger,
     replaceTriggerWithChip,
-    setTriggerActive,
     slashFreeTextArgStage,
     trigger,
     triggerActive,
     triggerActiveExplicit,
+    triggerActivePicked,
     triggerItems,
     triggerKeyConsumedRef,
     triggerLoading
@@ -1183,7 +1184,7 @@ export function ChatBar({
         const item =
           trigger.kind === '/' && event.key !== 'Tab'
             ? triggerItems[
-                implicitSlashAcceptIndex(trigger.query, itemTexts, triggerActive, triggerActiveExplicit) ?? -1
+                implicitSlashAcceptIndex(trigger.query, itemTexts, triggerActive, triggerActivePicked) ?? -1
               ]
             : triggerItems[triggerActive]
 
@@ -1750,7 +1751,7 @@ export function ChatBar({
                 items={triggerItems}
                 kind={trigger.kind}
                 loading={triggerLoading}
-                onHover={setTriggerActive}
+                onHover={hoverTriggerActive}
                 onPick={replaceTriggerWithChip}
                 scope={trigger.scope}
               />
