@@ -11,6 +11,9 @@ import { hiddenWindowsChildOptions, windowsShellCommand } from './windows-child-
 // and verdict output, so a slow-but-valid cold start is never reported as "produced no result".
 const GATEWAY_ENSURE_PROTOCOL_DEADLINE_MS = 60_000
 const GATEWAY_ENSURE_CLIENT_GRACE_MS = 15_000
+// The ensure deadline samples the clock this often; a sample that arrives far later than scheduled
+// spent the gap asleep, and only one interval of it is charged.
+const ENSURE_DEADLINE_TICK_MS = 1_000
 
 /** Run one bounded `hermes ... gateway <verb>` client (`ensure` by default; `restart` for a stale owner). */
 export function runGatewayEnsure(
@@ -37,19 +40,36 @@ export function runGatewayEnsure(
     }
 
     // Only the bounded CLI client is ours. Never retain/kill its detached owner.
-    const timer = setTimeout(() => expire(`${label} timed out`), timeoutMs)
+    // The deadline counts awake time. A client spawned just before the machine slept is frozen with
+    // it; a plain timeout then fires on wake, hours later, and reports a client that ran for seconds
+    // as timed out ("... Update Hermes"), although it answers moments after the wake.
+    let awakeMs = 0
+    let lastTick = Date.now()
+
+    const timer = setInterval(() => {
+      const now = Date.now()
+      const step = now - lastTick
+      lastTick = now
+      awakeMs += step > ENSURE_DEADLINE_TICK_MS * 4 ? ENSURE_DEADLINE_TICK_MS : Math.max(0, step)
+
+      if (awakeMs >= timeoutMs) {
+        clearInterval(timer)
+        expire(`${label} timed out`)
+      }
+    }, Math.min(ENSURE_DEADLINE_TICK_MS, timeoutMs))
+
     child.stdout?.on('data', data => { stdout += data.toString();
 
  if (stdout.length > 65536) { stdout = stdout.slice(0, 65536); expire(`${label} output exceeded limit`) } })
     // Diagnostics only (never protocol): an older `hermes` without the subcommand, a missing
     // profile or an import crash explain themselves here while stdout stays empty.
     child.stderr?.on('data', data => { stderr = (stderr + data.toString()).slice(-4096) })
-    child.on('error', () => { clearTimeout(timer); clearTimeout(forceTimer); reject(new Error(`Could not run ${label}`)) })
+    child.on('error', () => { clearInterval(timer); clearTimeout(forceTimer); reject(new Error(`Could not run ${label}`)) })
     // A client that exits on SIGTERM still resolves (callers such as restartLocalGatewayOwner log a
     // non-zero exit and re-ensure); only one that outlives the force-kill deadline rejects. An
     // expired run never reads as success, and its last diagnostic line names the deadline.
     child.on('close', code => {
-      clearTimeout(timer)
+      clearInterval(timer)
       clearTimeout(forceTimer)
 
       if (expired) { resolve({ code: code || 7, stdout, stderr: `${stderr}\n${expired.message}`.trim() }) }
