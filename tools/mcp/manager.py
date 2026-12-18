@@ -361,7 +361,22 @@ async def _discover_and_register_server(name: str, config: dict) -> list[str]:
         _store.connecting.discard(key)
         _store.connect_errors.pop(key, None)
     _adopt_server(name, server)
-    registered_names = _registration._register_server_tools(name, server, config)
+    try:
+        registered_names = _registration._register_server_tools(name, server, config)
+    except Exception:
+        # Left adopted, a live session with no tools counts as known to every retry path
+        # (_select_new_servers, _unregistered), so its tools never register until a restart.
+        # Un-adopt and close it; the caller records the failure and the cooldown retries it.
+        with _store.lock:
+            key = _server_key(name)
+            if _store.servers.get(key) is server:
+                _store.servers.pop(key, None)
+                _store.scope_keys.pop(key, None)
+        try:
+            await server.shutdown()
+        except Exception:
+            logger.debug("MCP server '%s': shutdown after failed tool registration raised", name, exc_info=True)
+        raise
     server._registered_tool_names = list(registered_names)
     logger.info("MCP server '%s' (%s): registered %d tool(s): %s", name,
                 "HTTP" if "url" in config else "stdio", len(registered_names), ", ".join(registered_names))
