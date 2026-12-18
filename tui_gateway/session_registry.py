@@ -409,6 +409,7 @@ def _maybe_notify_auto_prune(sid: str, profile_home: str | None) -> None:
         advice = prune_advisor.advise(home)
         if advice is not None and prune_advisor.should_ask(home) is not None:  # not answered meanwhile
             _emit("notification.show", sid, prune_advisor.notice_payload(advice))
+            prune_advisor.record_notice(home)  # survives a gateway restart
         else:
             _AUTO_PRUNE_NOTIFIED.pop(str(home), None)
 

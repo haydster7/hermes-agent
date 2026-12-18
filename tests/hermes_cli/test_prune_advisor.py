@@ -4,6 +4,7 @@ import shutil
 import time
 from collections import namedtuple
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -137,6 +138,58 @@ def test_local_notice_is_neither_re_asked_after_an_answer_nor_spent_on_nobody(ho
     monkeypatch.setattr(prune_advisor, "advise", advise_then_answer)
     asyncio.run(rhd.publish_local_auto_prune_notice(authority, ref))
     assert events.sequence == 1  # nothing re-asked
+
+
+def test_a_delivered_notice_is_not_shown_again_after_a_gateway_restart(home, monkeypatch):
+    """Both Desktop/Ink paths: once a viewer has the notice, a restarted gateway (empty in-process
+    record) does not show it again inside the window. Showing it is not an answer, so
+    `/autoprune status` still leaves it up and nothing is decided for the user."""
+    import asyncio
+    from gateway import run_housekeeping_disk as rhd
+    from gateway.config import Platform
+    from tui_gateway import server
+    monkeypatch.setattr("gateway.session_policy.policy_for_source", lambda *_: SimpleNamespace(source="gui"))
+    _disk(monkeypatch, free_gb=1)
+    published = []
+    stream = SimpleNamespace(publish=lambda sid, payload, event_type: published.append(event_type) or True)
+    live = SimpleNamespace(source=SimpleNamespace(platform=Platform.LOCAL), event_stream=stream)
+    authority = SimpleNamespace(sessions={"s1": live}, runner=None,
+                                persistence=SimpleNamespace(scope=SimpleNamespace(profile_dir=home)))
+    ref = SimpleNamespace(session_id="s1")
+    rhd._LOCAL_NOTIFIED.clear()
+
+    asyncio.run(rhd.publish_local_auto_prune_notice(authority, ref))
+    assert published == ["notification.show"]
+    rhd._LOCAL_NOTIFIED.clear()  # the gateway restarted
+    asyncio.run(rhd.publish_local_auto_prune_notice(authority, ref))
+    assert published == ["notification.show"]  # not shown again
+
+    # The Ink TUI gateway reads the same record: a restarted TUI gateway does not show it either.
+    emitted = []
+    monkeypatch.setattr(server, "_emit", lambda event, sid, payload=None: emitted.append(event))
+    monkeypatch.setattr("agent.memory_provider.spawn_context_thread",
+                        lambda target, **_kw: SimpleNamespace(start=target))
+    server._AUTO_PRUNE_NOTIFIED.clear()
+    server._maybe_notify_auto_prune("s2", str(home))
+    assert emitted == []
+
+    assert not prune_advisor.answered(home) and prune_advisor.undecided(home)
+
+
+def test_the_ink_notice_is_recorded_when_shown(home, monkeypatch):
+    from tui_gateway import server
+    _disk(monkeypatch, free_gb=1)
+    emitted = []
+    monkeypatch.setattr(server, "_emit", lambda event, sid, payload=None: emitted.append(event))
+    monkeypatch.setattr("agent.memory_provider.spawn_context_thread",
+                        lambda target, **_kw: SimpleNamespace(start=target))
+    server._AUTO_PRUNE_NOTIFIED.clear()
+
+    server._maybe_notify_auto_prune("s1", str(home))
+    assert emitted == ["notification.show"]
+    server._AUTO_PRUNE_NOTIFIED.clear()  # the TUI gateway restarted
+    server._maybe_notify_auto_prune("s1", str(home))
+    assert emitted == ["notification.show"]
 
 
 def test_estimate_weights_by_stored_bytes_not_message_count(tmp_path, monkeypatch):

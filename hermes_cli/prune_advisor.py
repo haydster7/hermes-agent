@@ -33,6 +33,9 @@ LOW_FREE_PERCENT = 10.0
 LOW_FREE_HEADROOM = 20 * GIB
 SNOOZE_SECONDS = 7 * 86400
 _SNOOZE_FILE = ".auto_prune_prompt.json"
+# When a Desktop/Ink viewer last received the sticky notice. Kept apart from the snooze: a shown
+# notice is not an answer, so ``answered`` stays false and ``/autoprune status`` leaves it up.
+_NOTICE_FILE = ".auto_prune_notice.json"
 # The all-rows byte total is a full scan of ``messages`` (seconds, up to tens on a cold multi-GB
 # store), so one measurement is reused for a week, scaled by how much state.db has grown since.
 # The prunable share is read fresh each time through the session index.
@@ -310,13 +313,32 @@ def answered(home: Optional[Path] = None) -> bool:
     return not undecided(home) or snoozed(home)
 
 
+def record_notice(home: Optional[Path] = None) -> None:
+    """Remember on disk that a viewer received the notice, so a gateway restart does not show it
+    again inside the same window. A disk too full for the write keeps the in-process record only."""
+    from utils import atomic_json_write
+    try:
+        atomic_json_write(_home(home) / _NOTICE_FILE, {"shown_at": time.time()})
+    except OSError as exc:
+        logger.debug("auto-prune notice: shown time not saved: %s", exc)
+
+
+def _notice_shown_at(home: Optional[Path]) -> Optional[float]:
+    from utils import read_json_or_empty
+    try:
+        return float(read_json_or_empty(_home(home) / _NOTICE_FILE)["shown_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def notice_due(home: Optional[Path], shown: dict) -> bool:
-    """Per-process dedup that re-arms: a home already noticed is due again once the gate passes
-    and a full snooze window has gone by since (so ``later`` really asks again in a week)."""
+    """Dedup that re-arms: a home already noticed (by this process, or by any process as
+    :func:`record_notice` saved it) is due again once the gate passes and a full snooze window has
+    gone by since (so ``later`` really asks again in a week)."""
     if should_ask(home) is None:
         return False
-    last = shown.get(str(_home(home)))
-    return last is None or time.time() - last >= SNOOZE_SECONDS
+    times = [t for t in (shown.get(str(_home(home))), _notice_shown_at(home)) if t is not None]
+    return not times or time.time() - max(times) >= SNOOZE_SECONDS
 
 
 def managed() -> bool:

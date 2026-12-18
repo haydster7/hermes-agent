@@ -170,6 +170,8 @@ async def publish_local_auto_prune_notice(authority, ref) -> None:
                                                event_type="notification.show"))
     if not delivered:
         _LOCAL_NOTIFIED.pop(str(home), None)  # nobody saw it: the next window may ask
+    else:
+        await asyncio.to_thread(prune_advisor.record_notice, home)  # survives a gateway restart
 
 
 def clear_local_auto_prune_notice(runner, source) -> None:
