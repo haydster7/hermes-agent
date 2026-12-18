@@ -18,23 +18,22 @@ interface MutationGateway {
 // must query that receipt, not silently authorize another write at a new revision.
 const pending = new WeakMap<MutationGateway, Map<string, Record<string, unknown>>>()
 
+// Read like the owner's `parse_model_flags_detailed`: every word that is not a flag (or a flag's
+// value) is model text, so an id served with a space in it (`Qwen3.8 Flash Next`) stays one model.
+// Unlike the owner, an unknown `--flag` is refused here rather than folded into the model name.
 function modelPayload(arg: string) {
-  const parts = arg.trim().split(/\s+/)
-  const model = parts.shift()!
-  const payload: Record<string, string> = { model }
-
-  if (model.startsWith('--')) {
-    throw new Error(t('canonical.controls.modelUsage'))
-  }
+  const parts = arg.trim().split(/\s+/).filter(Boolean)
+  const words: string[] = []
+  const payload: Record<string, string> = { model: '' }
 
   while (parts.length) {
-    const flag = parts.shift()!
+    const part = parts.shift()!
 
-    if (flag === '--session' || flag === TUI_SESSION_MODEL_FLAG) {
+    if (part === '--session' || part === TUI_SESSION_MODEL_FLAG) {
       continue
     }
 
-    if (flag === '--provider' && parts[0] && !parts[0].startsWith('--')) {
+    if (part === '--provider' && parts[0] && !parts[0].startsWith('--')) {
       payload.provider = parts.shift()!
 
       continue
@@ -42,14 +41,24 @@ function modelPayload(arg: string) {
 
     // A picker-issued level (#138856) rides in the same selection: a busy session defers the pick
     // and commits model and level together. An unknown level is refused like any other flag.
-    if (flag === '--reasoning' && CANONICAL_REASONING_EFFORTS.has(parts[0]?.toLowerCase() ?? '')) {
+    if (part === '--reasoning' && CANONICAL_REASONING_EFFORTS.has(parts[0]?.toLowerCase() ?? '')) {
       payload.reasoning = parts.shift()!.toLowerCase()
 
       continue
     }
 
-    throw new Error(t('canonical.controls.unsupportedModelOption', flag))
+    if (part.startsWith('--')) {
+      throw new Error(t('canonical.controls.unsupportedModelOption', part))
+    }
+
+    words.push(part)
   }
+
+  if (!words.length) {
+    throw new Error(t('canonical.controls.modelUsage'))
+  }
+
+  payload.model = words.join(' ')
 
   return payload
 }
@@ -209,7 +218,7 @@ function askModelConfirmation(refusal: ModelConfirmation, arg: string, ctx: Slas
 
   openModelConfirmation(
     refusal.confirm_message,
-    refusal.target_model ?? arg.trim().split(/\s+/)[0] ?? '',
+    refusal.target_model ?? modelPayload(arg).model,
     () => void runCanonicalSessionControl('model', arg, ctx, refusal.confirm)
   )
 }
@@ -329,7 +338,7 @@ export async function switchCanonicalModel(
 
     return openModelConfirmation(
       result.confirm_message,
-      result.target_model ?? arg.trim().split(/\s+/)[0] ?? '',
+      result.target_model ?? modelPayload(arg).model,
       () =>
         void switchCanonicalModel(gw, sid, arg, sys, onApplied, result.confirm).catch((e: unknown) =>
           sys(`error: ${rpcErrorMessage(e)}`)

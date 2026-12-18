@@ -385,3 +385,45 @@ it('a guarded switch re-asks with the effort riding the confirmed re-send', asyn
   ])
   expect(getUiState().info?.model).toBe('pricey')
 })
+
+it('a model id containing spaces is one model, typed or picked, and unknown flags stay refused', async () => {
+  // Local OpenAI-compatible servers serve ids like `Qwen3.8 Flash Next`; the owner's
+  // parse_model_flags_detailed reads every non-flag word as model text.
+  const { request, slash } = harness()
+
+  for (const command of [
+    '/model Qwen3.8 Flash Next',
+    '/model Qwen3.8 Flash Next --provider local-pc --reasoning high --tui-session',
+    '/model --provider local-pc Qwen3.8 Flash Next',
+    '/model Qwen3.8 Flash Next --bogus',
+    '/model Qwen3.8 Flash Next --global'
+  ]) {
+    slash(command)
+    await flush()
+    await flush()
+  }
+
+  const sends = request.mock.calls.filter(([method]) => method === 'session.mutate').map(([, params]) => params?.payload)
+
+  expect(sends).toEqual([
+    { model: 'Qwen3.8 Flash Next' },
+    { model: 'Qwen3.8 Flash Next', provider: 'local-pc', reasoning: 'high' },
+    { model: 'Qwen3.8 Flash Next', provider: 'local-pc' }
+  ])
+})
+
+it('the guarded-switch dialog names the whole spaced model id', async () => {
+  resetOverlayState()
+  const { request, slash } = harness()
+  request.mockImplementation(async (method: string) =>
+    method === 'session.resume'
+      ? ({ revision: 8, execution_generation: 4, info } as any)
+      : { status: 'confirmation_required', confirm: 'tok-1', confirm_message: 'costly' }
+  )
+
+  slash('/model Qwen3.8 Flash Next --provider local-pc')
+  await flush()
+  await flush()
+
+  expect(getOverlayState().confirm?.title).toBe('Confirm model switch to Qwen3.8 Flash Next')
+})
