@@ -130,7 +130,7 @@ describe('AccountsSection rename', () => {
     await renameWork('office')
 
     await waitFor(() => expect(screen.getByText('office')).toBeTruthy())
-    expect(renameCalls(request)).toEqual([{ alias: 'office', connection_id: 'ca_work' }])
+    expect(renameCalls(request)).toEqual([{ alias: 'office', connection_id: 'ca_work', profile: 'default' }])
 
     answer({ ...ACCOUNTS.accounts[0], alias: 'office' })
     await waitFor(() => expect(screen.getByText('office')).toBeTruthy())

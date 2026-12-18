@@ -49,9 +49,9 @@ vi.mock('@/api/client', () => ({
 }))
 
 vi.mock('@/store/gateway', () => ({
-  requestGatewayForAgent: (connectionId: null | string, profile: string, method: string) =>
+  requestGatewayForAgent: (connectionId: null | string, profile: string, method: string, params?: unknown) =>
     method === 'mcp.servers.status'
-      ? mocks.mcpStatus(connectionId, profile)
+      ? mocks.mcpStatus(connectionId, profile, params)
       : Promise.reject(new Error(`unexpected ${method}`))
 }))
 
@@ -306,6 +306,21 @@ it('reads config and runtime status from the same connection as the active windo
   await flush()
 
   expect(mocks.getHermesConfigRecord).toHaveBeenCalledWith({ connectionId: 'remote-1', profile: 'default' })
-  expect(mocks.mcpStatus).toHaveBeenCalledWith('remote-1', 'default')
+  expect(mocks.mcpStatus).toHaveBeenCalledWith('remote-1', 'default', { profile: 'default' })
   expect(mocks.notify.mock.calls[0][0].id).toBe('mcp-health-remote-1::default::remote')
+})
+
+it("names the active profile in the status payload, so a shared socket answers for that profile's servers", async () => {
+  // A socket shared by several profiles resolves an RPC without `profile` to its launch profile.
+  mocks.apiScope.set({ connectionId: 'remote-1', profile: 'research' })
+  mocks.activeProfile.set('research')
+  mocks.getHermesConfigRecord.mockResolvedValue({ mcp_servers: {} })
+  mocks.mcpStatus.mockResolvedValue(statusOf())
+
+  startMcpHealthChecker()
+  mocks.gatewayState.set('open')
+  await flush()
+  await flush()
+
+  expect(mocks.mcpStatus).toHaveBeenCalledWith('remote-1', 'research', { profile: 'research' })
 })

@@ -53,6 +53,7 @@ describe('reconnect addresses the account the user picked', () => {
       connection_id: 'ca_unnamed',
       connectors: ['gmail'],
       owner: { type: 'account' },
+      profile: 'default',
       reconnect: true
     })
   })
@@ -64,7 +65,13 @@ describe('reconnect addresses the account the user picked', () => {
     void connectAccountConnectors('default', ['gmail'], false, { connectionId: 'ca_unnamed' })
 
     await vi.waitFor(() => expect(calls()).toHaveLength(2))
-    expect(calls()[0]).toEqual({ alias: 'work', connectors: ['gmail'], owner: { type: 'account' }, reconnect: true })
-    expect(calls()[1]).toEqual({ connectors: ['gmail'], owner: { type: 'account' }, reconnect: false })
+    expect(calls()[0]).toEqual({
+      alias: 'work',
+      connectors: ['gmail'],
+      owner: { type: 'account' },
+      profile: 'default',
+      reconnect: true
+    })
+    expect(calls()[1]).toEqual({ connectors: ['gmail'], owner: { type: 'account' }, profile: 'default', reconnect: false })
   })
 })

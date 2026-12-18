@@ -102,7 +102,13 @@ async function call<M extends keyof RpcMethods>(
 
   try {
     // SAFETY: every `RpcMethods[M]['params']` is a generated object type, which is the record the router takes.
-    const payload = params as RpcMethods[M]['params'] & GatewayParams
+    const given = params as RpcMethods[M]['params'] & GatewayParams
+
+    // Name the routed profile in the payload too: every method here is profile-scoped on the backend
+    // and runs in the launch profile without `profile`. A socket shared by several profiles (a
+    // multiplexed remote gateway) does not add it, so another profile's page listed, and saved API
+    // keys into, the launch profile's MCP servers.
+    const payload: GatewayParams = profile && !('profile' in given) ? { ...given, profile } : given
 
     return await requestGatewayForAgent<RpcMethods[M]['result']>(
       connectionId,

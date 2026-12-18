@@ -198,7 +198,8 @@ async function sweep(): Promise<void> {
         connectionId,
         profileKey,
         'mcp.servers.status',
-        {},
+        // Named in the payload too: a socket shared by several profiles answers for its launch profile.
+        { profile: profileKey },
         STATUS_TIMEOUT_MS
       )
     ])
