@@ -449,6 +449,10 @@ def _probe_single_server(
     from tools.mcp.runtime import _stop_mcp_loop_if_idle
     from tools.mcp.models import _parse_boolish
 
+    # `hermes mcp ...` is a built-in subcommand, so CLI startup skipped plugin discovery. Load
+    # plugins before resolving the config, as chats and the gateway do: a plugin secret source
+    # supplies `${VAR}` header values, and plugin hooks/liveness shape the connection and sign-in.
+    discover_plugins()
     config = _resolve_mcp_server_config(config)
     if connect_timeout is None:
         connect_timeout = probe_connect_timeout(config)
