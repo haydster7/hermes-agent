@@ -16,6 +16,7 @@ from tools.connectors.mcp_oauth import (
     _validate_client_redirect_uri,
     choose_callback_receiver,
     run_worker,
+    supersede_attempt,
 )
 
 _sessions: dict[str, dict[str, Any]] = {}
@@ -73,16 +74,22 @@ def start_flow(
         for sid in [sid for sid, rec in _sessions.items() if rec["created_at"] < cutoff]:
             _shutdown_listener(_sessions.pop(sid))
     with _sessions_lock:
-        active = [r for r in _sessions.values() if not r["flow"].worker_done]
-        if len(active) >= _MAX_PENDING:
+        # This server's own attempt is replaced below, so it does not count against the cap.
+        others = [r for r in _sessions.values() if not r["flow"].worker_done
+                  and (r["server_name"], r["hermes_home"]) != (server_name, hermes_home)]
+        if len(others) >= _MAX_PENDING:
             raise RuntimeError("Too many MCP OAuth flows are already in progress")
-        if any(r["server_name"] == server_name and r["hermes_home"] == hermes_home for r in active):
-            raise RuntimeError(f"MCP OAuth for '{server_name}' is already in progress")
 
     session_id = secrets.token_urlsafe(24)
     flow = DashboardOAuthFlow(
         flow_id=session_id, server_name=server_name, hermes_home=hermes_home,
         redirect_uri="", reconnect_live=reconnect_live, persist_config=persist_config)
+    supersede_attempt(hermes_home, server_name, flow)
+    with _sessions_lock:
+        replaced = [r for r in _sessions.values()
+                    if (r["server_name"], r["hermes_home"]) == (server_name, hermes_home)]
+    for rec in replaced:  # free a pinned callback port for the new attempt
+        _shutdown_listener(rec)
     httpd = choose_callback_receiver(flow, cfg, client_redirect_uri)
     rec = register_flow(flow, httpd=httpd)
     threading.Thread(

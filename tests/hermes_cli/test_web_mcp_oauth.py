@@ -156,6 +156,20 @@ def test_x_forwarded_prefix_shapes_callback_when_public_url_is_unset(mcp_webapp)
     assert cancelled.status_code == 200
 
 
+def test_authenticate_again_replaces_a_sign_in_still_waiting_for_its_callback(mcp_webapp):
+    # The first tab was closed: its worker would wait minutes for a callback. A second press used to 409.
+    first = mcp_webapp.browser.post("/api/mcp/servers/reports/auth")
+    assert first.status_code == 200, first.text
+
+    second = mcp_webapp.browser.post("/api/mcp/servers/reports/auth")
+
+    assert second.status_code == 200, second.text
+    assert second.json()["status"] == "authorization_required"
+    old = mcp_webapp.browser.get(f"/api/mcp/oauth/flows/{first.json()['flow_id']}").json()
+    assert old["status"] == "error"
+    mcp_webapp.browser.delete(f"/api/mcp/oauth/flows/{second.json()['flow_id']}")
+
+
 def test_named_profile_flow_is_isolated_across_poll_cancel_and_round_trip(mcp_webapp):
     # A (default) starts cleanly, then B (work) cannot be read or cancelled from default, then A still works.
     default_start = mcp_webapp.browser.post("/api/mcp/servers/reports/auth", params={"profile": "default"})

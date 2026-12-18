@@ -282,12 +282,15 @@ async def auth_mcp_server(name: str, request: Request, profile: Optional[str] = 
         persist_config=plugin is None,
     )
     with _mcp_oauth_flows_lock:
-        live = [f for f in _mcp_oauth_flows.values() if not f.worker_done]
-        if len(live) >= _MAX_PENDING_MCP_OAUTH_FLOWS:
+        # This server's own attempt is replaced below, so it does not count against the cap.
+        others = [f for f in _mcp_oauth_flows.values()
+                  if not f.worker_done and (f.server_name, f.hermes_home) != (name, flow_home)]
+        if len(others) >= _MAX_PENDING_MCP_OAUTH_FLOWS:
             raise HTTPException(status_code=429, detail="Too many MCP OAuth flows are already in progress")
-        if any(f.server_name == name and f.hermes_home == flow_home for f in live):
-            raise HTTPException(status_code=409, detail=f"MCP OAuth for '{name}' is already in progress")
         _mcp_oauth_flows[flow_id] = flow
+    from tools.connectors.mcp_oauth import supersede_attempt  # health: allow PLC0415 -- keep the OAuth worker lazy
+
+    supersede_attempt(flow_home, name, flow)
     threading.Thread(target=_run_dashboard_mcp_oauth, args=(flow, cfg), daemon=True, name=f"mcp-oauth-{name}").start()
     try:
         await flow.wait_for_authorization_url(timeout=30)
@@ -323,10 +326,9 @@ async def mcp_oauth_flow_status(flow_id: str, request: Request, profile: Optiona
 
 @router.delete("/api/mcp/oauth/flows/{flow_id}")
 async def cancel_mcp_oauth_flow(flow_id: str, request: Request, profile: Optional[str] = None):
-    """Cancel an in-flight flow. mark_error unblocks the worker so it frees the
-    per-server "already in progress" slot — otherwise a renderer that stops
-    polling leaves the flow squatting until the 300s callback timeout and every
-    retry 409s. Idempotent: a settled flow is left as-is."""
+    """Cancel an in-flight flow. mark_error unblocks the worker, which otherwise
+    waits out the 300s callback timeout holding a pending-flow slot. Idempotent:
+    a settled flow is left as-is."""
     _require_token(request)
     flow = await asyncio.to_thread(_lookup_mcp_oauth_flow, flow_id, profile)
     if flow is None:  # expired/GC'd or outside this profile — not an error, and never cancel another profile's flow

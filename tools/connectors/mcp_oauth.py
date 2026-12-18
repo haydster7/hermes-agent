@@ -117,6 +117,20 @@ def cancel_attempt(flow) -> bool:
     return False
 
 
+def supersede_attempt(hermes_home: str, server_name: str, flow) -> None:
+    """Make *flow* the newest attempt for this profile's server and cancel the one still running.
+
+    The older worker may wait minutes for a browser callback that a closed or failed tab never sends,
+    so a new sign-in replaces it rather than waiting. The new attempt carries the older one's
+    pre-sign-in snapshot, and the older one, no longer active, can neither commit nor roll back."""
+    with _COMMIT_GUARD:
+        older = _ACTIVE.get((hermes_home, server_name))
+        _ACTIVE[(hermes_home, server_name)] = flow
+    if older is not None and not older.worker_done:
+        flow.inherited_backup = getattr(older, "backup", None)
+        cancel_attempt(older)
+
+
 _SERVER_LOCKS_GUARD = threading.Lock()
 _SERVER_LOCKS: dict[tuple[str, str], threading.RLock] = {}
 
@@ -431,12 +445,7 @@ def start(
     flow = DashboardOAuthFlow(
         flow_id=secrets.token_urlsafe(24), server_name=server_name,
         hermes_home=hermes_home, redirect_uri="", reconnect_live=False)
-    with _COMMIT_GUARD:
-        older = _ACTIVE.get((hermes_home, server_name))
-        _ACTIVE[(hermes_home, server_name)] = flow
-    if older is not None and not older.worker_done:
-        flow.inherited_backup = getattr(older, "backup", None)
-        cancel_attempt(older)
+    supersede_attempt(hermes_home, server_name, flow)
     httpd = choose_callback_receiver(flow, cfg, client_redirect_uri)
     mcp_oauth_sessions.register_flow(flow, httpd=httpd)
     threading.Thread(
