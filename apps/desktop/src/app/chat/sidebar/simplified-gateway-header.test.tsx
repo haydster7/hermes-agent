@@ -283,6 +283,29 @@ describe('the device row’s resting and folded states', () => {
 })
 
 describe('the unified device dropdown', () => {
+  it('opens only from the ellipsis: a click on the status text beside it folds instead', () => {
+    mount()
+    const statusText = heading().querySelector<HTMLElement>('.portal-status-value')!
+    const dots = heading().querySelector<HTMLElement>('.portal-status-more')!
+
+    fireEvent.click(statusText, { detail: 1 })
+    expect(popover()).toBeNull()
+    expect(onToggle).toHaveBeenCalledTimes(1)
+
+    fireEvent.click(dots, { detail: 1 })
+    expect(popover()).not.toBeNull()
+    expect(onToggle).toHaveBeenCalledTimes(1)
+  })
+
+  it('still opens from the keyboard on the focused trigger', () => {
+    mount()
+    // Enter/Space on a button dispatches a click with detail 0 on the button itself.
+    fireEvent.click(statusButton(), { detail: 0 })
+
+    expect(popover()).not.toBeNull()
+    expect(onToggle).not.toHaveBeenCalled()
+  })
+
   it('opens from the ellipsis without folding the machine', () => {
     mount()
     fireEvent.click(statusButton())

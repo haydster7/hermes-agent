@@ -145,7 +145,22 @@ export function SimplifiedGatewayHeader({
             )}
           </RowButton>
           <PopoverTrigger asChild>
-            <button aria-describedby={statusId} aria-label={menuLabel} className="portal-machine-status" type="button">
+            <button
+              aria-describedby={statusId}
+              aria-label={menuLabel}
+              className="portal-machine-status"
+              onClick={event => {
+                // The slot is wide enough for the status text, but only the ellipsis's own 28px box
+                // opens the menu. A pointer click on the rest of the slot is the row's and folds it,
+                // as the name does; preventDefault stops Radix toggling the popover. Keyboard
+                // activation (detail 0) still opens the menu from the focused button.
+                if (event.detail > 0 && (event.target as Element).closest('.portal-status-value')) {
+                  event.preventDefault()
+                  onToggle?.()
+                }
+              }}
+              type="button"
+            >
               {/* The status text keeps the slot at rest; the ellipsis replaces it on hover, keyboard
                   focus within, or while open. Both reserve the slot, so the count and caret never move. */}
               <span aria-hidden className="portal-status-value">
