@@ -84,6 +84,31 @@ def _connect_cooldown_active(server_name: str) -> bool:
     return deadline is not None and time.monotonic() < deadline
 
 
+def reconnect_parked_after_wake() -> list[str]:
+    """After the host wakes from sleep, revive every parked server that is not waiting on credentials,
+    in every scope, and clear connect cooldowns so the next reconcile retries servers that never
+    connected. Connects attempted while the host slept or had just woken (no network, a credential
+    helper not ready yet) fail and park, and the parked self-probe backs off toward
+    ``_PARKED_PROBE_BACKOFF_MAX``, so without this such servers stayed down for up to an hour after
+    the lid opened. An auth or header-credential park needs the user and is left alone."""
+    with _store.lock:
+        candidates = [(key, srv) for key, srv in _store.servers.items()
+                      if getattr(srv, "session", None) is None and getattr(srv, "_park_reason", None) is not None
+                      and getattr(srv, "_auth_park", None) is None and getattr(srv, "_header_auth_park", None) is None
+                      and "permanent" not in str(srv._park_reason)]
+        _store.connect_retry_after.clear()
+        _store.connect_failures.clear()
+    woken = []
+    for key, srv in candidates:
+        srv._parked_probe_failures = 0
+        srv._park_quiet = False
+        if _loop._signal_reconnect(srv):
+            woken.append(_key_name(key))
+    if woken:
+        logger.info("MCP: reconnecting %s after the host woke", ", ".join(sorted(set(woken))))
+    return sorted(set(woken))
+
+
 def _owner_scope_home() -> Optional[Path]:
     """The profile home whose secret scope MCP credential reads must resolve under, or None for a
     single-profile process (scope key ``None``).

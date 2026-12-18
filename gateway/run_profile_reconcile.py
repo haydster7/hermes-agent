@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from functools import partial
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -736,6 +737,7 @@ def _mcp_config_reconciler(runner=None):
     server is retried on that schedule, not every tick. Interactive OAuth is suppressed — this runs
     on a housekeeping thread nobody is watching."""
     primed: set = set()
+    wake_watch = WakeWatch(lambda: _reconnect_mcp_after_wake(runner))
 
     def _reconcile_current(label: str) -> None:
         from tools.mcp.auth import suppress_interactive_oauth
@@ -749,7 +751,62 @@ def _mcp_config_reconciler(runner=None):
             logger.info("MCP servers reconciled with config (%s): removed=%s added=%s",
                         label, result["removed"], result["added"])
 
-    return lambda: _for_each_served_profile(runner, _reconcile_current)
+    def _tick() -> None:
+        wake_watch.tick()
+        _for_each_served_profile(runner, _reconcile_current)
+
+    return _tick
+
+
+# A housekeeping tick that finds this much more wall-clock than monotonic time since the last one
+# (or arrives this late) means the host slept. The reconnect waits WAKE_SETTLE_SECONDS after the last
+# wake: a macOS maintenance (dark) wake lasts under a minute, often without network, and connecting
+# then only parks the servers again.
+WAKE_GAP_SECONDS = 120.0
+WAKE_SETTLE_SECONDS = 120.0
+
+
+class WakeWatch:
+    """Notice the host waking and run ``on_settled`` once, ``settle`` seconds after the LAST wake; a
+    further wake inside the window restarts it, so a run of dark wakes ends in one reconnect."""
+
+    def __init__(self, on_settled, *, gap: float = WAKE_GAP_SECONDS, settle: float = WAKE_SETTLE_SECONDS,
+                 interval: float = 60.0, wall=None, mono=None):
+        self._on_settled, self._gap, self._settle, self._interval = on_settled, gap, settle, interval
+        self._wall, self._mono = wall or time.time, mono or time.monotonic
+        self._offset, self._last_wall = self._wall() - self._mono(), self._wall()
+        self._due: Optional[float] = None
+
+    def tick(self) -> None:
+        """Called every housekeeping tick. ``time.monotonic()`` stops while macOS and Linux sleep, so
+        wall time runs ahead of it; Windows keeps counting, and there the tick itself arrives late."""
+        wall, mono = self._wall(), self._mono()
+        offset = wall - mono
+        slept = max(offset - self._offset, wall - self._last_wall - self._interval)
+        self._offset, self._last_wall = offset, wall
+        if slept >= self._gap:
+            if self._due is None:
+                logger.info("MCP: host woke after ~%.0f min asleep; reconnecting MCP servers in %.0fs",
+                            slept / 60, self._settle)
+            self._due = mono + self._settle
+        if self._due is not None and mono >= self._due:
+            self._due = None
+            self._on_settled()
+
+
+def _reconnect_mcp_after_wake(runner=None) -> None:
+    from tools.mcp.auth import suppress_interactive_oauth
+    from tools.mcp.manager import reconcile_mcp_servers_with_config, reconnect_parked_after_wake
+
+    with suppress_interactive_oauth():
+        reconnect_parked_after_wake()
+
+    # A server whose FIRST connect failed never reached the runtime store: reconcile each profile now
+    # that the cooldowns are cleared, instead of waiting out the backoff.
+    def _reconcile(_label: str) -> None:
+        with suppress_interactive_oauth():
+            reconcile_mcp_servers_with_config()
+    _for_each_served_profile(runner, _reconcile)
 
 
 def _for_each_served_profile(runner, body) -> None:
