@@ -686,12 +686,20 @@ def _enabled_config_names() -> set[str]:
     return {name for name, cfg in servers.items() if mcp_server_enabled(cfg)}
 
 
+def _parked_without_session(server) -> bool:
+    """Parked and not serving. ``_park_reason`` is cleared only once a revived session is proven (the
+    first keepalive, up to ``_DEFAULT_KEEPALIVE_INTERVAL`` later), so a server a sign-in or reload has
+    already reconnected still carries it while it serves its tools; a ready session outranks it."""
+    if getattr(server, "_park_reason", None) is None:
+        return False
+    return server.session is None or not _loop._server_is_ready(server)
+
+
 def _not_connected(wanted: set[str], scope) -> set[str]:
     with _store.lock:
         serving_nothing = {name for name in wanted
                            if ((key := _resolve_server_key(name, scope, current=False)) in _store.servers
-                               and (key in _store.connect_errors
-                                    or getattr(_store.servers[key], "_park_reason", None) is not None))
+                               and (key in _store.connect_errors or _parked_without_session(_store.servers[key])))
                            or (key in _store.lazy_configs and key in _store.connect_errors)}
     return _unregistered(wanted, scope) | serving_nothing
 
