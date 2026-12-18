@@ -53,7 +53,7 @@ import { canOpenSessionOwner } from '@/store/session-owner-open'
 import { sessionOwnerRouteFromRow } from '@/store/session-request-router'
 import { $sessionTiles, runtimeSessionOwner } from '@/store/session-states'
 import { $sessionSubagentSummaryById } from '@/store/session-subagent-summary'
-import { $unreadWriteGuard, guardedUnread } from '@/store/session-unread-remote'
+import { $unreadWriteGuard, guardedUnread, storedSessionUnread } from '@/store/session-unread-remote'
 import { recordMessagingSourceTooltipShown } from '@/store/sidebar-messaging'
 
 import { PIN_DROP_SELECTOR, startSessionDrag, UNPIN_DROP_SELECTOR } from '../session-drag'
@@ -757,7 +757,8 @@ function StoredSessionRow({
     onBranch: () => props.onBranchSession(row.id, row.profile, row),
     onDelete: () => props.onDeleteSession(row.id, row),
     onPin: pin.menu,
-    onToggleUnread: () => props.onUpdate(row, 'unread', !unread),
+    // Flip what the dot shows, not this rendered copy: a project row carries no `unread`.
+    onToggleUnread: () => props.onUpdate(row, 'unread', !(storedSessionUnread(row.id) ?? unread)),
     ownerRoute: sessionOwnerRouteFromRow(row),
     pinned,
     profile: row.profile,

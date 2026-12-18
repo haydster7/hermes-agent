@@ -51,6 +51,16 @@ function rowFor(storedId: string) {
   return ownerLookupSessionRows().find(row => row.id === storedId)
 }
 
+/** Persisted unread for a stored id, read off the listed row the dot paints
+ *  from (our in-flight write included); undefined when no slice lists it. A
+ *  rendered row is not enough: project views render `projects.tree` rows,
+ *  which carry no `unread`. */
+export function storedSessionUnread(storedId: string): boolean | undefined {
+  const row = rowFor(storedId)
+
+  return row ? guardedUnread(row, $unreadWriteGuard.get().get(storedId)) : undefined
+}
+
 function patchUnread(row: SessionInfo, unread: boolean, owner: string): void {
   const patch = (rows: SessionInfo[]) => {
     const index = rows.findIndex(r => r.id === row.id && ownerKey(r) === owner)

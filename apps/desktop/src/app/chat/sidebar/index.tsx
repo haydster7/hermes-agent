@@ -126,7 +126,6 @@ import {
   $sessionsLoading,
   $unreadFinishedSessionIds,
   markAllSessionsRead,
-  ownerLookupSessionRows,
   sessionPinId
 } from '@/store/session'
 import { $sessionDotStateById, sessionStatusBucket } from '@/store/session-dot-state'
@@ -135,7 +134,7 @@ import { $unconfirmedPinWrites } from '@/store/session-pin-sync'
 import { $removedSessionIds } from '@/store/session-removal'
 import { $workingSessionIds } from '@/store/session-states'
 import { ackAllSessionsRead } from '@/store/session-unread'
-import { markSessionUnread } from '@/store/session-unread-remote'
+import { markSessionUnread, storedSessionUnread } from '@/store/session-unread-remote'
 import { $archivedSessions, loadArchivedSessions } from '@/store/sidebar-archive'
 import { SIDEBAR_NAV_PREFS_AREA } from '@/store/sidebar-nav'
 import { $sidebarSessionRankIds } from '@/store/sidebar-sort'
@@ -421,13 +420,13 @@ export function ChatSidebar({
   const profileScope = useStore($profileScope)
   const activeConnectionId = useStore($activeConnectionId)
 
-  // Toggle the persisted read-state watermark from a row menu. The row's own
-  // `unread` prop mirrors what the dot paints; flip it and let the backend
-  // become the truth (optimistic update + rollback in markSessionUnread).
+  // Toggle the persisted read-state watermark from a row menu: flip what the
+  // dot paints (our in-flight write included) and let the backend become the
+  // truth (optimistic update + rollback in markSessionUnread).
   const toggleUnread = (storedId: string) => {
-    const row = ownerLookupSessionRows().find(r => r.id === storedId)
+    const unread = storedSessionUnread(storedId)
 
-    row && markSessionUnread(storedId, row.unread !== true).catch(err => notifyError(err, s.row.unreadFailed))
+    unread !== undefined && markSessionUnread(storedId, !unread).catch(err => notifyError(err, s.row.unreadFailed))
   }
 
   // Only surface the profile switcher when more than one profile exists, so

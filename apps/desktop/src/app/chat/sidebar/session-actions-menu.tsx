@@ -66,8 +66,11 @@ import {
 import {
   $activeSessionId,
   $connection,
+  $cronSessions,
+  $messagingSessions,
   $selectedStoredSessionId,
   $sessions,
+  $unlistedSessionOwnerRows,
   $unreadFinishedSessionIds,
   applySessionTitle,
   markSessionRead,
@@ -80,6 +83,7 @@ import { ambientRequestFor } from '@/store/session-gone-latch'
 import { type SessionOwnerRoute, sessionOwnerRouteFromRow } from '@/store/session-request-router'
 import { $sessionStates, $sessionTiles, closeAllOpenSessionTiles, requestForOwnedSession } from '@/store/session-states'
 import { ackStoredSessionId } from '@/store/session-unread'
+import { $unreadWriteGuard, storedSessionUnread } from '@/store/session-unread-remote'
 import { $sessionListSpansProfiles } from '@/store/shell-policy'
 import { usePortalShell } from '@/store/shell-variant'
 import { canOpenSessionInTerminal, canOpenSessionWindow, openSessionInTerminal } from '@/store/windows'
@@ -524,6 +528,18 @@ function openInNewTabMenuItem({
   }
 }
 
+/** The backend watermark, read where the dot reads it. `rendered` is the row's
+ *  own copy, and project views render `projects.tree` rows, which never carry
+ *  the flag; it only answers for a row no slice lists (a search hit). */
+function usePersistedUnread(sessionId: string, rendered: boolean): boolean {
+  const stored = useStoresSelector(
+    [$sessions, $cronSessions, $messagingSessions, $unlistedSessionOwnerRows, $unreadWriteGuard],
+    () => storedSessionUnread(sessionId)
+  )
+
+  return stored ?? rendered
+}
+
 function useSessionActions({
   sessionId,
   title,
@@ -565,6 +581,7 @@ function useSessionActions({
   // tile) — this menu item is the explicit escape hatch for the rest. Read as
   // this row's own flag, so a click elsewhere re-renders no row's menus.
   const isUnread = useStoreSelector($unreadFinishedSessionIds, ids => ids.includes(sessionId))
+  const persistedUnread = usePersistedUnread(sessionId, unread)
 
   // Already showing as a tab somewhere (a tile, or loaded in main — main IS
   // a tab). The item stays in the row menu for a stable order, disabled with
@@ -674,19 +691,19 @@ function useSessionActions({
       disabled: !sessionId || (!onToggleUnread && !isUnread),
       // Closed envelope = unread, open envelope = read (codicon has mail and
       // mail-read, but no mail-unread glyph — verified against the font css).
-      icon: unread || isUnread ? 'mail-read' : 'mail',
-      label: unread || isUnread ? r.markRead : r.markUnread,
+      icon: persistedUnread || isUnread ? 'mail-read' : 'mail',
+      label: persistedUnread || isUnread ? r.markRead : r.markUnread,
       onSelect: () => {
         triggerHaptic('selection')
 
-        if (unread || isUnread) {
+        if (persistedUnread || isUnread) {
           // Clear the transient family dot immediately (and ack the persisted
           // watermark/marker so a list refresh doesn't repaint it)…
           markSessionRead(sessionId)
           ackStoredSessionId(sessionId)
 
           // …and retire the persisted watermark when the row carries one.
-          if (unread) {
+          if (persistedUnread) {
             onToggleUnread?.()
           }
         } else {
