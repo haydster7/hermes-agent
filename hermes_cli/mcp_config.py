@@ -1,6 +1,7 @@
 """MCP Server Management CLI — ``hermes mcp`` subcommand."""
 
 import asyncio
+import concurrent.futures
 import contextlib
 import json
 import logging
@@ -520,8 +521,13 @@ def _probe_single_server(
         finally:
             await server.shutdown()
 
-    try:
+    def _attempt():
+        tools_found.clear()  # a reload-cancelled attempt may have listed some tools already
+        _ensure_mcp_loop()  # the reload stopped the loop the cancelled attempt ran on
         _run_on_mcp_loop(_probe(), timeout=connect_timeout + PROBE_GRACE_SECONDS)
+
+    try:
+        _run_probe_surviving_reload(name, config, _attempt)
     except BaseException as exc:
         redacted = _redact_probe_exception(exc)
         with contextlib.suppress(Exception):
@@ -530,6 +536,45 @@ def _probe_single_server(
     finally:
         _stop_mcp_loop_if_idle()
     return tools_found
+
+
+def _run_probe_surviving_reload(name: str, config: dict, attempt) -> None:
+    """Run *attempt*; retry once when a concurrent MCP reload cancels it.
+
+    ``reload.mcp`` runs a wildcard ``shutdown_mcp_servers()``, whose ``_stop_mcp_loop`` cancels every
+    task on the shared MCP loop, a probe in flight included (Desktop tests a server while the same
+    install or toggle reloads MCP). ``_run_on_mcp_loop`` surfaces that as an empty
+    ``concurrent.futures.CancelledError``; ``asyncio.to_thread`` turns it into an
+    ``asyncio.CancelledError``, which the dashboard route's ``except Exception`` misses, and Starlette
+    answers 500 "No response returned". Interrupts and deadlines raise ``InterruptedError`` /
+    ``TimeoutError`` and are not retried. An ``auth: oauth`` probe that may open a browser sign-in is
+    never retried, so one click cannot open two consents."""
+    try:
+        attempt()
+        return
+    except concurrent.futures.CancelledError:
+        if _probe_may_start_oauth_login(config):
+            raise _probe_cancelled_by_reload(name) from None
+        logger.info("MCP probe for '%s' was cancelled by a concurrent MCP reload; retrying once", name)
+    try:
+        attempt()
+    except concurrent.futures.CancelledError:
+        raise _probe_cancelled_by_reload(name) from None
+
+
+def _probe_may_start_oauth_login(config: dict) -> bool:
+    """Whether this probe could open a browser sign-in: an ``auth: oauth`` server probed where an
+    interactive login is allowed (a sign-in flow, ``hermes mcp login``, a TTY). Elsewhere the OAuth
+    provider refuses to start a login, so a retry can only reuse saved tokens."""
+    from tools.mcp.auth.flows import _is_interactive, get_dashboard_oauth_flow
+
+    if (config.get("auth") or "").lower().strip() != "oauth":
+        return False
+    return get_dashboard_oauth_flow() is not None or _is_interactive()
+
+
+def _probe_cancelled_by_reload(name: str) -> RuntimeError:
+    return RuntimeError(f"Connecting to MCP server '{name}' was interrupted by an MCP reload; try again in a moment")
 
 
 def normalize_mcp_tools_filter(raw: object) -> dict[str, list[str]] | None:
