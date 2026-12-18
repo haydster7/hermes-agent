@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import hashlib
 import importlib.util as _importlib_util
 import json
 import logging
@@ -29,7 +30,7 @@ except ImportError:
     msvcrt = None
 
 from hermes_cli.auth_store_read import read_store_text
-from hermes_constants import secure_parent_dir
+from hermes_constants import mkdir_under_hermes_home, secure_parent_dir
 from utils.files import atomic_json_write, atomic_write_bytes
 
 if TYPE_CHECKING:
@@ -238,6 +239,10 @@ def _write_json(path: Path, data: dict) -> None:
     atomic_json_write(path, data, mode=0o600, default=str)
 
 
+def _token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def _remaining_seconds(absolute_expiry: Any) -> int:
     """Whole seconds until the epoch timestamp *absolute_expiry*, 0 when past or not a finite number."""
     if isinstance(absolute_expiry, bool) or not isinstance(absolute_expiry, (int, float)):
@@ -277,7 +282,8 @@ def _model_json(model: Any) -> dict:
 class HermesTokenStorage:
     """Persist OAuth state as ``HERMES_HOME/mcp-tokens/<server_name>`` + ``.json`` (tokens),
     ``.client.json`` (client info), ``.meta.json`` (server metadata), ``.cimd-off`` (CIMD refused),
-    ``.client-binding.json`` (the authorization server a configured ``oauth.client_id`` is bound to).
+    ``.client-binding.json`` (the authorization server a configured ``oauth.client_id`` is bound to),
+    ``.refresh-refused`` (SHA-256 of the refresh token the authorization server last refused).
     With *server_url*, tokens are stamped with it and tokens stamped with another URL read as absent."""
 
     def __init__(self, server_name: str, *, hermes_home: str | Path | None = None, server_url: str | None = None):
@@ -304,6 +310,7 @@ class HermesTokenStorage:
     _cimd_rejected_path = partialmethod(_path, ".cimd-off")
     _client_binding_path = partialmethod(_path, ".client-binding.json")
     _client_binding_lock_path = partialmethod(_path, ".client-binding.lock")
+    _refresh_refused_path = partialmethod(_path, ".refresh-refused")
 
     @contextmanager
     def _binding_lock(self):
@@ -420,6 +427,7 @@ class HermesTokenStorage:
             record[_RESOURCE_KEY] = self._resource
         with self._binding_lock():
             _write_json(self._tokens_path(), record)
+        self._refresh_refused_path().unlink(missing_ok=True)  # a new grant supersedes the refusal
         logger.debug("OAuth tokens saved for %s", self._server_name)
 
     def bind_issuer(self, issuer: str | None) -> None:
@@ -588,6 +596,42 @@ class HermesTokenStorage:
         with self._binding_lock():
             self._client_binding_path().unlink(missing_ok=True)
 
+    def note_refresh_refused(self, refresh_token: str | None) -> None:
+        """Record that the authorization server refused *refresh_token* (its digest, never the token), so
+        a sign-in rollback can tell a dead grant from a working one."""
+        if not refresh_token:
+            return
+        path = self._refresh_refused_path()
+        try:
+            mkdir_under_hermes_home(path.parent)
+            atomic_write_bytes(path, _token_digest(refresh_token).encode(), mode=0o600)
+        except OSError as exc:
+            logger.debug("Could not record the refused refresh token for %s: %s", self._server_name, exc)
+
+    def _without_dead_grant(self, snapshot: dict[str, bytes]) -> dict[str, bytes]:
+        """*snapshot* minus a refresh token the authorization server refused (``.refresh-refused``).
+        Restoring it makes the next connect replay it and fail exactly as before, so a failed sign-in
+        would look like it did nothing. An access token still inside its TTL is kept; with an expired
+        one nothing can authenticate, so the token file is dropped and the server reads as signed out."""
+        tokens_name, refused_name = self._tokens_path().name, self._refresh_refused_path().name
+        refused = snapshot.get(refused_name, b"").decode(errors="replace")
+        snapshot = {k: v for k, v in snapshot.items() if k != refused_name}
+        try:
+            data = json.loads(snapshot.get(tokens_name) or b"null")
+        except ValueError:
+            return snapshot
+        refresh = data.get("refresh_token") if isinstance(data, dict) else None
+        if not refresh or _token_digest(str(refresh)) != refused:
+            return snapshot
+        data.pop("refresh_token")
+        expires_at = data.get("expires_at")
+        expired = isinstance(expires_at, (int, float)) and not isinstance(expires_at, bool) and expires_at <= time.time()
+        logger.info("MCP OAuth '%s': not restoring a refresh token the authorization server refused%s",
+                    self._server_name, "; a new sign-in is needed" if expired else "")
+        if expired:
+            return {k: v for k, v in snapshot.items() if k != tokens_name}
+        return {**snapshot, tokens_name: json.dumps(data).encode()}
+
     def cimd_rejected(self) -> bool:
         """True when this server has refused our metadata document before."""
         return self._cimd_rejected_path().exists()
@@ -607,7 +651,7 @@ class HermesTokenStorage:
             with self._binding_lock():
                 self.record_configured_client_evidence()
                 path.unlink(missing_ok=True)
-        for p in (self._client_info_path(), self._cimd_rejected_path(),
+        for p in (self._client_info_path(), self._cimd_rejected_path(), self._refresh_refused_path(),
                   *(() if keep_metadata else (self._meta_path(),))):
             p.unlink(missing_ok=True)
 
@@ -615,7 +659,7 @@ class HermesTokenStorage:
         """filename -> bytes of the existing state files; ``restore()`` it to undo a ``remove()`` after
         a failed re-auth so a valid token survives."""
         snap: dict[str, bytes] = {}
-        for p in self._state_paths():
+        for p in (*self._state_paths(), self._refresh_refused_path()):
             with contextlib.suppress(OSError):
                 snap[p.name] = p.read_bytes()
         return snap
@@ -626,6 +670,7 @@ class HermesTokenStorage:
             logger.info("Skipping OAuth rollback for %s because newer state exists", self._server_name)
             return
         self.remove()
+        snapshot = self._without_dead_grant(snapshot)
         if not snapshot:
             return
         token_dir = _get_token_dir(self._hermes_home)

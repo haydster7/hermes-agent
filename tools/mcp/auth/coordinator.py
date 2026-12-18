@@ -476,6 +476,17 @@ class _ProviderEntry:
             self.config_fingerprint = _config_fingerprint(self.oauth_config)
 
 
+async def _refresh_error_code(response) -> str | None:
+    """The ``error`` code of a refused token-endpoint response, or None when the body is not one."""
+    from httpx import HTTPError  # health: allow PLC0415 -- the SDK's httpx, loaded with the provider
+    try:
+        payload = json.loads(await response.aread())
+    except (HTTPError, ValueError, TypeError):
+        return None
+    code = payload.get("error") if isinstance(payload, dict) else None
+    return code if isinstance(code, str) else None
+
+
 class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
     _hermes_logger = logger
 
@@ -1072,6 +1083,14 @@ class HermesMCPOAuthProvider(_SDKOAuthClientProvider):
                     "Recovered a peer-rotated refresh token instead of clearing the session"
                 )
                 return True
+            # Only an RFC 6749 §5.2 ``invalid_grant`` says this grant is dead, and a failed sign-in's
+            # rollback must not put it back. The status cannot tell: ``invalid_client`` (400/401) is a
+            # client problem, a proxy 403 page is not the issuer, a 5xx/429 never judged the grant, and
+            # some issuers answer a dead grant with 403 ``invalid_grant``.
+            storage, tokens = self._hermes_storage(), self.context.current_tokens
+            if (400 <= response.status_code < 500 and storage is not None and tokens is not None
+                    and await _refresh_error_code(response) == "invalid_grant"):
+                storage.note_refresh_refused(tokens.refresh_token)
             self.context.clear_tokens()
             return False
         from httpx import HTTPError
