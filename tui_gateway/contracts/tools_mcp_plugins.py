@@ -23,6 +23,14 @@ class _SessionScoped(Params):
     session_id: str | None = None
 
 
+class ToolsShowParams(_SessionScoped):
+    """``tools.show`` is also served by the session owner (``gateway/session_ancillary.show_tools``),
+    which accepts the ``profile`` Desktop's session router adds. Kept off ``_SessionScoped`` so
+    ``tools.list`` / ``toolsets.list`` stay as narrow as their handlers, which resolve no profile."""
+
+    profile: str | None = None
+
+
 # ── tools / toolsets ──────────────────────────────────────────────────────────────────────────
 
 
@@ -63,7 +71,7 @@ class ToolsShowResult(Result):
     total: int
 
 
-method("tools.show", params=_SessionScoped, result=ToolsShowResult,
+method("tools.show", params=ToolsShowParams, result=ToolsShowResult,
        doc="The /tools listing grouped by toolset, including tools deferred behind the tool_search bridge.")
 
 
@@ -117,13 +125,16 @@ class ReloadMcpParams(Params):
     """Without consent the handler may answer ``confirm_required`` (per ``approvals.mcp_reload_confirm``);
     a typed cancel answers ``cancelled``. Consent is ``confirm``, ``always`` (also persists the opt-out) or ``answer``, the word a user typed after
     ``/reload mcp`` (``now``, ``always``, ...), which the gateway parses (``approval.slash_confirm``) so no
-    client keeps its own word list. ``rev`` is the config revision the caller wants loaded (coalescing)."""
+    client keeps its own word list. ``rev`` is the config revision the caller wants loaded (coalescing);
+    ``profile`` is the owning profile Desktop's session router adds, which the owner's handler
+    (``gateway/session_ancillary.reload_mcp``) accepts."""
 
     session_id: str | None = None
     confirm: bool = False
     always: bool = False
     answer: str | None = None
     rev: str | None = None
+    profile: str | None = None
 
 
 class ReloadMcpStatus(WireEnum):

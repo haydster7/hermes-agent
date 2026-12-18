@@ -4495,7 +4495,7 @@
         {
           "name": "params",
           "schema": {
-            "$ref": "#/components/schemas/_SessionScoped"
+            "$ref": "#/components/schemas/ToolsShowParams"
           }
         }
       ],
@@ -37819,7 +37819,7 @@
       },
       "ReloadMcpParams": {
         "additionalProperties": false,
-        "description": "Without consent the handler may answer ``confirm_required`` (per ``approvals.mcp_reload_confirm``);\na typed cancel answers ``cancelled``. Consent is ``confirm``, ``always`` (also persists the opt-out) or ``answer``, the word a user typed after\n``/reload mcp`` (``now``, ``always``, ...), which the gateway parses (``approval.slash_confirm``) so no\nclient keeps its own word list. ``rev`` is the config revision the caller wants loaded (coalescing).",
+        "description": "Without consent the handler may answer ``confirm_required`` (per ``approvals.mcp_reload_confirm``);\na typed cancel answers ``cancelled``. Consent is ``confirm``, ``always`` (also persists the opt-out) or ``answer``, the word a user typed after\n``/reload mcp`` (``now``, ``always``, ...), which the gateway parses (``approval.slash_confirm``) so no\nclient keeps its own word list. ``rev`` is the config revision the caller wants loaded (coalescing);\n``profile`` is the owning profile Desktop's session router adds, which the owner's handler\n(``gateway/session_ancillary.reload_mcp``) accepts.",
         "properties": {
           "session_id": {
             "anyOf": [
@@ -37866,6 +37866,18 @@
             ],
             "default": null,
             "title": "Rev"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
           }
         },
         "title": "ReloadMcpParams",
@@ -50961,6 +50973,38 @@
           "unknown"
         ],
         "title": "ToolsConfigureResult",
+        "type": "object"
+      },
+      "ToolsShowParams": {
+        "additionalProperties": false,
+        "description": "``tools.show`` is also served by the session owner (``gateway/session_ancillary.show_tools``),\nwhich accepts the ``profile`` Desktop's session router adds. Kept off ``_SessionScoped`` so\n``tools.list`` / ``toolsets.list`` stay as narrow as their handlers, which resolve no profile.",
+        "properties": {
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Session Id"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          }
+        },
+        "title": "ToolsShowParams",
         "type": "object"
       },
       "ToolsShowResult": {

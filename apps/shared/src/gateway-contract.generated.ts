@@ -4455,6 +4455,11 @@ export interface ToolsetRow {
   enabled: boolean
   tools?: string[] | null
 }
+/** ``tools.show`` is also served by the session owner (``gateway/session_ancillary.show_tools``), which accepts the ``profile`` Desktop's session router adds. Kept off ``_SessionScoped`` so ``tools.list`` / ``toolsets.list`` stay as narrow as their handlers, which resolve no profile. */
+export interface ToolsShowParams {
+  session_id?: string | null
+  profile?: string | null
+}
 export interface ToolsShowResult {
   sections: ToolShowSection[]
   total: number
@@ -4491,13 +4496,14 @@ export interface ReloadEnvParams {
 export interface ReloadEnvResult {
   updated: number
 }
-/** Without consent the handler may answer ``confirm_required`` (per ``approvals.mcp_reload_confirm``); a typed cancel answers ``cancelled``. Consent is ``confirm``, ``always`` (also persists the opt-out) or ``answer``, the word a user typed after ``/reload mcp`` (``now``, ``always``, ...), which the gateway parses (``approval.slash_confirm``) so no client keeps its own word list. ``rev`` is the config revision the caller wants loaded (coalescing). */
+/** Without consent the handler may answer ``confirm_required`` (per ``approvals.mcp_reload_confirm``); a typed cancel answers ``cancelled``. Consent is ``confirm``, ``always`` (also persists the opt-out) or ``answer``, the word a user typed after ``/reload mcp`` (``now``, ``always``, ...), which the gateway parses (``approval.slash_confirm``) so no client keeps its own word list. ``rev`` is the config revision the caller wants loaded (coalescing); ``profile`` is the owning profile Desktop's session router adds, which the owner's handler (``gateway/session_ancillary.reload_mcp``) accepts. */
 export interface ReloadMcpParams {
   session_id?: string | null
   confirm?: boolean
   always?: boolean
   answer?: string | null
   rev?: string | null
+  profile?: string | null
 }
 /** ``session``: what the calling local session's MCP servers did (a new policy generation, nothing to change, or deferred while a turn runs or waits); ``unavailable``: configured servers that did not connect beside what did apply; ``session_servers``: the MCP servers that session's committed policy runs; ``opted_out``: an ``always`` consent persisted ``approvals.mcp_reload_confirm: false``; ``loaded_rev``: the config revision the servers now hold, ``""`` when the config changed during every pass so none is known loaded (absent: the revision asked for). */
 export interface ReloadMcpResult {
@@ -7416,7 +7422,7 @@ export interface RpcMethods {
   /** Every toolset with its resolved tool names, flagged against the session's (or config's) enabled set. */
   'tools.list': { params: _SessionScoped; result: ToolsetsListResult }
   /** The /tools listing grouped by toolset, including tools deferred behind the tool_search bridge. */
-  'tools.show': { params: _SessionScoped; result: ToolsShowResult }
+  'tools.show': { params: ToolsShowParams; result: ToolsShowResult }
   /** Toolset summaries (no tool names) for the desktop Toolsets tab. */
   'toolsets.list': { params: _SessionScoped; result: ToolsetsListResult }
   /** Two-bar dollar usage view shared by /usage, /topup and /subscription; fail-open to unavailable. */
