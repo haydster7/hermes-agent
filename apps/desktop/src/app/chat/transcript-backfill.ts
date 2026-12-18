@@ -24,6 +24,7 @@ import {
 import { transcriptRowIds } from '@/app/session/hooks/use-session-actions/pending-turn-identity'
 import { getOlderSessionMessages, getSessionMessages, type ProfileScope } from '@/hermes'
 import { type ChatMessage, chatMessageText, heldSubmissionIds, toChatMessages } from '@/lib/chat-messages'
+import { isLiveTailReplyId } from '@/lib/spoken-reply'
 import {
   recordTranscriptBackfillPage,
   tailStateFromPage,
@@ -86,6 +87,65 @@ export function transcriptBackfillAvailable(
 }
 
 /**
+ * The newest page can open part-way through a turn, so hydration folds only
+ * the rows it has into a bubble keyed by a later row. An older page then
+ * carries that turn as one WHOLE fold, but no held bubble shares its first
+ * row, so the merge queued it (and every row before it) behind the next
+ * anchor: after the cut bubble, drawing older history below the newest page's
+ * first reply (#158293).
+ *
+ * Swap such a cut bubble for the older page's fold that holds every one of
+ * its rows and more, so the fold anchors in place and its earlier rows land
+ * in front. Live, pending, interim and failed bubbles are never swapped.
+ */
+function supersedeBoundaryCutFolds(existing: ChatMessage[], olderPage: ChatMessage[]): ChatMessage[] {
+  const olderByRow = new Map<number, ChatMessage>()
+
+  for (const message of olderPage) {
+    for (const rowId of transcriptRowIds(message)) {
+      olderByRow.set(rowId, message)
+    }
+  }
+
+  const used = new Set<ChatMessage>()
+  let changed = false
+
+  const next = existing.map(message => {
+    const rowIds = transcriptRowIds(message)
+
+    if (
+      !rowIds.length ||
+      isLiveTailReplyId(message.id) ||
+      message.pending ||
+      message.interim ||
+      message.error ||
+      message.durableComplete === false
+    ) {
+      return message
+    }
+
+    const fold = olderByRow.get(rowIds[0])
+
+    if (
+      !fold ||
+      used.has(fold) ||
+      fold.role !== message.role ||
+      !rowIds.every(rowId => olderByRow.get(rowId) === fold) ||
+      new Set(transcriptRowIds(fold)).size <= new Set(rowIds).size
+    ) {
+      return message
+    }
+
+    used.add(fold)
+    changed = true
+
+    return fold
+  })
+
+  return changed ? next : existing
+}
+
+/**
  * Merge a fetched page into the in-memory transcript, deduplicating rows
  * the store already holds (offset drift makes overlap normal — see module doc).
  * A page with no shared row is presumed older; overlapping pages use their
@@ -114,14 +174,15 @@ function retiredOptimisticUserIndices(existing: ChatMessage[], olderPage: ChatMe
   return retired
 }
 
-export function mergeOlderTranscriptPage(existing: ChatMessage[], olderPage: ChatMessage[]): ChatMessage[] {
+export function mergeOlderTranscriptPage(held: ChatMessage[], olderPage: ChatMessage[]): ChatMessage[] {
   // Backfill only makes sense under an already-hydrated tail. An empty store
   // here means the session was swapped or wiped mid-fetch; prepending would
   // paint the older page as the whole conversation.
-  if (existing.length === 0 || olderPage.length === 0) {
-    return existing
+  if (held.length === 0 || olderPage.length === 0) {
+    return held
   }
 
+  const existing = supersedeBoundaryCutFolds(held, olderPage)
   const retired = retiredOptimisticUserIndices(existing, olderPage)
 
   const existingRowIndices = new Map<number, number>()

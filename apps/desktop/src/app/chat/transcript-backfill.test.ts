@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { type ChatMessage, toChatMessages } from '@/lib/chat-messages'
+import { type ChatMessage, chatMessageText, toChatMessages } from '@/lib/chat-messages'
 import { coalesceToolOnlyAssistants, createToolMergeCache } from '@/lib/chat-runtime'
 import { $transcriptTailBySessionId, recordTranscriptTail, transcriptTailState } from '@/store/transcript-tail'
 
@@ -112,6 +112,47 @@ describe('transcript tail bookkeeping', () => {
 })
 
 describe('mergeOlderTranscriptPage', () => {
+  it('draws older history above a reply the newest page cut mid-turn (#158293)', () => {
+    // A prompt, then a tool-heavy turn, then the next prompt.
+    const stored = [
+      { id: 10, role: 'user' as const, content: 'first prompt', timestamp: 1_010 },
+      { id: 11, role: 'assistant' as const, content: 'first reply', timestamp: 1_011 },
+      { id: 20, role: 'user' as const, content: 'second prompt', timestamp: 1_020 },
+      {
+        id: 21,
+        role: 'assistant' as const,
+        content: 'checking',
+        timestamp: 1_021,
+        tool_calls: [{ id: 'call-a', type: 'function', function: { name: 'terminal', arguments: '{}' } }]
+      },
+      {
+        id: 22,
+        role: 'tool' as const,
+        content: 'a done',
+        tool_call_id: 'call-a',
+        tool_name: 'terminal',
+        timestamp: 1_022
+      },
+      { id: 25, role: 'assistant' as const, content: 'second reply', timestamp: 1_025 },
+      { id: 30, role: 'user' as const, content: 'third prompt', timestamp: 1_030 },
+      { id: 31, role: 'assistant' as const, content: 'third reply', timestamp: 1_031 }
+    ]
+
+    // The newest page opens on the turn's tool result, so it folds only the
+    // turn's tail. The older page (offset drift) runs on to the next prompt,
+    // so it holds the whole turn as one fold.
+    const newest = toChatMessages(stored.slice(4))
+    const older = toChatMessages(stored.slice(0, 7))
+    const whole = toChatMessages(stored)
+    const prompts = (messages: ChatMessage[]) => messages.filter(m => m.role === 'user').map(m => m.rowId)
+
+    const merged = mergeOlderTranscriptPage(newest, older)
+
+    expect(prompts(merged)).toEqual([10, 20, 30])
+    expect(merged.map(m => m.rowId)).toEqual(whole.map(m => m.rowId))
+    expect(chatMessageText(merged[3])).toContain('second reply')
+  })
+
   it('prepends the older page and preserves chronological order', () => {
     const existing = [chat('c', 3), chat('d', 4)]
     const older = [chat('a', 1), chat('b', 2)]
