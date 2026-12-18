@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 from agent.skill_utils import is_excluded_skill_path
+from utils import rmtree_readonly
 from tools.skills_guard import ScanResult, content_hash
 from tools.skills_hub_github import GitHubAuth
 from tools.skills_hub_models import (
@@ -195,8 +196,6 @@ def install_from_quarantine(
     # symlink-redirected target.
     install_dir = _resolve_lock_install_path(install_rel_path, safe_skill_name)
     _check_install_target(install_dir)
-    if install_dir.exists():
-        shutil.rmtree(install_dir)
 
     try:
         skill_size = (quarantine_path / "SKILL.md").stat().st_size
@@ -221,11 +220,39 @@ def install_from_quarantine(
             raise ValueError(f"Installed skill contains symlinks, which is not allowed: {rel}")
 
     install_dir.parent.mkdir(parents=True, exist_ok=True)
-    shutil.move(str(quarantine_path), str(install_dir))
-    if quarantine_path.parent.resolve() != _quarantine_dir().resolve():
-        with suppress(OSError):
-            quarantine_path.parent.rmdir()
-    installed_hash = content_hash(install_dir)
+    # Replace through a complete staged copy; never delete the installed skill first. The old
+    # delete-then-move lost it whenever a later step failed: rmtree stopping at a read-only
+    # directory (half-deleted tree), shutil.move's cross-device copy running out of space, or a
+    # hash read error. Staging and recovery trees live under .hub, which skill discovery skips.
+    staging_parent = install_dir.parent / ".hub"
+    staging_parent.mkdir(exist_ok=True)
+    staged = Path(tempfile.mkdtemp(prefix="skill-install-", dir=staging_parent))
+    replacement, backup = staged / "new", staged / "previous"
+    published = False
+    try:
+        shutil.copytree(quarantine_path, replacement)
+        installed_hash = content_hash(replacement)
+        if install_dir.exists():
+            install_dir.rename(backup)
+        try:
+            replacement.rename(install_dir)
+        except OSError:
+            if backup.exists():
+                try:
+                    backup.rename(install_dir)
+                except OSError as exc:
+                    raise OSError(
+                        f"Skill replacement failed and rollback could not restore '{install_dir}'; "
+                        f"the previous skill is preserved at '{backup}'"
+                    ) from exc
+            raise
+        published = True
+    finally:
+        # Never discard the only old copy when rollback itself cannot complete.
+        if published or not backup.exists():
+            rmtree_readonly(staged, ignore_errors=True)
+            with suppress(OSError):
+                staging_parent.rmdir()  # a category's .hub holds nothing else; the root .hub stays
     HubLockFile().record_install(
         name=safe_skill_name, source=bundle.source, identifier=bundle.identifier, trust_level=bundle.trust_level,
         scan_verdict=scan_result.verdict, skill_hash=installed_hash,
@@ -235,6 +262,7 @@ def install_from_quarantine(
     )
     append_audit_log("INSTALL", safe_skill_name, bundle.source, bundle.trust_level, scan_result.verdict,
                      installed_hash)
+    discard_quarantine(quarantine_path)
     try:
         from tools.skill_usage import record_installed
         record_installed(safe_skill_name)
