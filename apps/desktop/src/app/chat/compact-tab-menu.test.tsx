@@ -12,6 +12,7 @@ import { $confirmRequest } from '@/store/confirm'
 import { $selectedStoredSessionId, $sessions } from '@/store/session'
 import { $sessionTiles, type SessionTileDelegate, setSessionTileDelegate } from '@/store/session-states'
 import { $shellChoice } from '@/store/shell-variant'
+import { $archivedSessions } from '@/store/sidebar-archive'
 import { stubMenuDomApis, stubResizeObserver } from '@/test/jsdom'
 import type { SessionInfo } from '@/types/hermes'
 
@@ -102,6 +103,7 @@ afterEach(() => {
   $layoutTree.set(null)
   $narrowViewport.set(false)
   $selectedStoredSessionId.set(null)
+  $archivedSessions.set([])
   delete globalThis.document.documentElement.dataset.hermesDesktopHost
   vi.clearAllMocks()
   vi.unstubAllGlobals()
@@ -122,6 +124,19 @@ it('archives and deletes a background tab from the phone picker, delete behind i
 
   // Neither verb touched the tab the user was on.
   expect($layoutTree.get()).toMatchObject({ active: 'workspace' })
+})
+
+it('offers Unarchive on the tab of an archived chat, and restores it instead of re-archiving', async () => {
+  // Live lists exclude archived rows; only the Archived view's list holds this chat.
+  $sessions.set([row('s1', 'Main chat'), row('s3', 'Old draft')])
+  $archivedSessions.set([{ ...row('s2', 'Trip plan'), archived: true }])
+  render(<Host />)
+
+  openTabMenu('Trip plan')
+  expect(screen.queryByRole('menuitem', { name: 'Archive' })).toBeNull()
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Unarchive' }))
+
+  expect(delegate.archiveSession).toHaveBeenCalledExactlyOnceWith('s2', true)
 })
 
 it('renames a background tab from the phone picker', async () => {

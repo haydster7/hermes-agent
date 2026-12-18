@@ -212,6 +212,7 @@ interface SessionTileDelegateParams {
   requestGateway: GatewayRequester
   runtimeIdByStoredSessionIdRef: SessionStateCache['runtimeIdByStoredSessionIdRef']
   sessionStateByRuntimeIdRef: SessionStateCache['sessionStateByRuntimeIdRef']
+  unarchiveSession: (storedSessionId: string) => Promise<unknown>
   updateSessionState: SessionStateCache['updateSessionState']
 }
 
@@ -335,6 +336,7 @@ export function useSessionTileDelegate({
   requestGateway,
   runtimeIdByStoredSessionIdRef,
   sessionStateByRuntimeIdRef,
+  unarchiveSession,
   updateSessionState
 }: SessionTileDelegateParams): void {
   useEffect(() => {
@@ -391,8 +393,8 @@ export function useSessionTileDelegate({
     }
 
     setSessionTileDelegate(trackDesktopChats({
-      archiveSession: async storedSessionId => {
-        await archiveSession(storedSessionId)
+      archiveSession: async (storedSessionId, restore) => {
+        await (restore ? unarchiveSession(storedSessionId) : archiveSession(storedSessionId))
       },
       branchSession: async storedSessionId => {
         await branchStoredSession(storedSessionId)
@@ -806,6 +808,7 @@ export function useSessionTileDelegate({
     requestGateway,
     runtimeIdByStoredSessionIdRef,
     sessionStateByRuntimeIdRef,
+    unarchiveSession,
     updateSessionState
   ])
 }

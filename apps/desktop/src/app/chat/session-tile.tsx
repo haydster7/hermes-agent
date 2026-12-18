@@ -76,6 +76,7 @@ import {
   sessionTileDelegate
 } from '@/store/session-states'
 import { $portalShell, usePortalShell } from '@/store/shell-variant'
+import { $archivedSessions } from '@/store/sidebar-archive'
 import type { SessionInfo } from '@/types/hermes'
 
 import type { SessionDragPayload } from './composer/inline-refs'
@@ -649,7 +650,11 @@ export function tileStoredRow(storedSessionId: string): SessionInfo | undefined 
         ...(p.previewSessions ?? []),
         ...(p.shelfSessions ?? [])
       ])
-      .find(match)
+      .find(match) ??
+    // A chat opened from the Archived view is in none of the lists above (they
+    // exclude archived rows). Its row there carries `archived`, which turns the
+    // tab menu's Archive into Unarchive.
+    $archivedSessions.get().find(match)
   )
 }
 
@@ -889,6 +894,7 @@ export function stackSessionTilesIntoMain(): void {
  *  Same class as the TreeGroup fix (#72245): derive narrowly, bail out unless
  *  the derived values change. */
 function useTileMenuRow(storedSessionId: string): {
+  archived: boolean
   pinId: string
   profile?: string
   renameable: boolean
@@ -896,18 +902,20 @@ function useTileMenuRow(storedSessionId: string): {
 } {
   const cache = useRef<{
     key: string
-    value: { pinId: string; profile?: string; renameable: boolean; title: string }
+    value: { archived: boolean; pinId: string; profile?: string; renameable: boolean; title: string }
   } | null>(null)
 
   const subscribe = useCallback((onChange: () => void) => {
     const offSessions = $sessions.listen(onChange)
     const offTree = $projectTree.listen(onChange)
     const offTiles = $sessionTiles.listen(onChange)
+    const offArchived = $archivedSessions.listen(onChange)
 
     return () => {
       offSessions()
       offTree()
       offTiles()
+      offArchived()
     }
   }, [])
 
@@ -917,10 +925,11 @@ function useTileMenuRow(storedSessionId: string): {
     const title = tileTitle(storedSessionId)
     const profile = stored?.profile
     const renameable = workspaceSessionRenameable(tileWorkspaceScope(storedSessionId))
-    const key = `${pinId}\u0000${title}\u0000${profile ?? ''}\u0000${renameable}`
+    const archived = stored?.archived === true
+    const key = `${pinId}\u0000${title}\u0000${profile ?? ''}\u0000${renameable}\u0000${archived}`
 
     if (cache.current?.key !== key) {
-      cache.current = { key, value: { pinId, profile, renameable, title } }
+      cache.current = { key, value: { archived, pinId, profile, renameable, title } }
     }
 
     return cache.current.value
@@ -943,12 +952,17 @@ interface SessionTabMenuTarget {
  *  generic over stored ids, primary included). One source for the right-click
  *  menu and the phone picker's button menu, so the two never drift. */
 function useSessionTabActions({ onClose, onHideTabBar, storedSessionId, tabPaneId }: SessionTabMenuTarget) {
-  const { pinId, profile, renameable, title } = useTileMenuRow(storedSessionId)
+  const { archived, pinId, profile, renameable, title } = useTileMenuRow(storedSessionId)
   const pinnedSessionIds = useStore($pinnedSessionIds)
   const pinned = pinnedSessionIds.includes(pinId)
 
   return {
-    onArchive: () => void sessionTileDelegate()?.archiveSession(storedSessionId),
+    // An archived chat's tab restores it, as its Archived view row does.
+    archived,
+    onArchive: () =>
+      void (archived
+        ? sessionTileDelegate()?.archiveSession(storedSessionId, true)
+        : sessionTileDelegate()?.archiveSession(storedSessionId)),
     onBranch: () => void sessionTileDelegate()?.branchSession(storedSessionId),
     onClose,
     onDelete: () => void sessionTileDelegate()?.deleteSession(storedSessionId),
@@ -1116,7 +1130,9 @@ export const watchSessionTiles = paneMirror<SessionTile>({
     // presentation rule, so the strip re-registers its tab labels.
     $portalShell,
     $projectTree,
-    $workspaceOwnerLabels
+    $workspaceOwnerLabels,
+    // A tab opened from the Archived view resolves its row there.
+    $archivedSessions
   ],
   key: t => t.storedSessionId,
   prefix: 'session-tile',

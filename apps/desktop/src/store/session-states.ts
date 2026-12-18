@@ -2051,8 +2051,8 @@ export function unbindTileRuntime(runtimeId: string) {
 // ---------------------------------------------------------------------------
 
 export interface SessionTileDelegate {
-  /** Archive a stored session (the sidebar's archive, incl. tile cleanup). */
-  archiveSession(storedSessionId: string): Promise<void>
+  /** Archive a stored session (the sidebar's archive, incl. tile cleanup); `restore` unarchives it. */
+  archiveSession(storedSessionId: string, restore?: boolean): Promise<void>
   /** Branch a stored session into a new chat (the sidebar's branch). */
   branchSession(storedSessionId: string): Promise<void>
   /** Branch a tile's transcript through the clicked message (`row`: a history-page bubble's durable row). */

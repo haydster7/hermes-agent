@@ -87,6 +87,7 @@ function renderTile(
       requestGateway: requestGateway as never,
       runtimeIdByStoredSessionIdRef: (options.runtimeIdByStoredSessionIdRef ?? { current: new Map() }) as never,
       sessionStateByRuntimeIdRef: (options.sessionStateByRuntimeIdRef ?? { current: new Map() }) as never,
+      unarchiveSession: vi.fn(async () => undefined),
       updateSessionState: (options.updateSessionState ?? vi.fn()) as never
     })
   )

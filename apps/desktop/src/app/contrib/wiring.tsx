@@ -847,8 +847,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
   useBackgroundQueueDrain({ enabled: true, runtimeIdByStoredSessionIdRef, selectedStoredSessionId, submitText })
   useOwnerQueueReconcile(requestGateway)
 
-  // Session-tile delegate (resume/submit/interrupt/slash + the session verbs
-  // the tile TAB menu needs, without touching the primary view).
+  // Session-tile delegate: resume/submit/interrupt/slash and the tab menu's session verbs, off the primary view.
   useSessionTileDelegate({
     archiveSession,
     branchLoadedSession,
@@ -858,6 +857,7 @@ export function ContribWiring({ children }: { children: ReactNode }) {
     requestGateway,
     runtimeIdByStoredSessionIdRef,
     sessionStateByRuntimeIdRef,
+    unarchiveSession,
     updateSessionState
   })
 
