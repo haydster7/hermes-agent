@@ -14,7 +14,7 @@ import { useI18n } from '@/i18n'
 import { completeMcpOAuth } from '@/lib/mcp-oauth-host'
 import { probeCache, probeKey } from '@/lib/mcp-probe-cache'
 import { announceMcpReload, reloadMcp } from '@/lib/mcp-reload'
-import { getServers, type McpServerEntry, type McpServers } from '@/lib/mcp-servers'
+import { getServers, type McpServerEntry, type McpServers, serverEnabled } from '@/lib/mcp-servers'
 import { type McpToolsFilter, readToolsFilter, setDisabledTools, toggleToolInServer } from '@/lib/mcp-tool-filter'
 import { queryClient } from '@/lib/query-client'
 import { notify, notifyError } from '@/store/notifications'
@@ -22,7 +22,7 @@ import { $activeGatewayProfile, normalizeProfileKey } from '@/store/profile'
 import { $activeSessionId } from '@/store/session'
 import type { HermesConfigRecord } from '@/types/hermes'
 
-import { hermesConfigCacheWriter, useHermesConfigRecord } from '../../hooks/use-config-record'
+import { hermesConfigCacheWriter, hermesConfigKey, useHermesConfigRecord } from '../../hooks/use-config-record'
 import { useOnProfileSwitch } from '../../hooks/use-on-profile-switch'
 import { useProfileSwitchLatch } from '../../hooks/use-profile-switch-latch'
 import { pluginServersQueryKey } from '../connectors/data/keys'
@@ -43,6 +43,8 @@ export interface McpServersController extends McpDraft, PublishedProbes {
   configFailed: boolean
   configLoading: boolean
   names: string[]
+  /** Switch flips not yet confirmed by the config read, by server name. Cards show these over the config. */
+  pendingEnabled: Readonly<Record<string, boolean>>
   profilePending: boolean
   refetchConfig: () => void
   removeServer: (name: string) => Promise<boolean>
@@ -95,6 +97,8 @@ export function useMcpServers({ gateway, pluginServers, profile }: UseMcpServers
 
   const [authing, setAuthing] = useState<null | string>(null)
 
+  const [pendingEnabled, setPendingEnabled] = useState<Readonly<Record<string, boolean>>>({})
+
   const servers = useMemo(() => getServers(config ?? null), [config])
   const names = useMemo(() => Object.keys(servers), [servers])
 
@@ -111,7 +115,23 @@ export function useMcpServers({ gateway, pluginServers, profile }: UseMcpServers
 
   const fleet = useMcpProbes({ appProfile, pluginServers, profile, profileEpoch, scopeProfileKey, servers })
 
+  // A flip is shown until the config (or the plugin server list) holds the server at that value.
+  useEffect(() => {
+    const confirmed = new Map(pluginServers?.map(server => [server.name, server.enabled]))
+
+    for (const [name, entry] of Object.entries(servers)) {
+      confirmed.set(name, serverEnabled(entry))
+    }
+
+    setPendingEnabled(current => {
+      const settled = Object.keys(current).filter(name => confirmed.get(name) === current[name])
+
+      return settled.length === 0 ? current : withoutKeys(current, settled)
+    })
+  }, [pluginServers, servers])
+
   useOnProfileSwitch(() => {
+    setPendingEnabled({})
     profileEpoch.current += 1
     fleet.resetForProfileSwitch()
     setAuthing(null)
@@ -281,27 +301,51 @@ export function useMcpServers({ gateway, pluginServers, profile }: UseMcpServers
     }
   }
 
+  const dropPending = (serverName: string) =>
+    setPendingEnabled(current => (serverName in current ? withoutKeys(current, [serverName]) : current))
+
+  // The switch shows the flip at once, before the save lands and before the config read does.
   const setServerEnabled = async (serverName: string, enabled: boolean) => {
+    if (profilePending) {
+      return
+    }
+
+    const epoch = profileEpoch.current
+    setPendingEnabled(current => ({ ...current, [serverName]: enabled }))
+
     if (serverName in servers) {
-      if ((await writeEntry(serverName, entry => withEnabled(entry, enabled))) && enabled) {
+      const written = await writeEntry(serverName, entry => withEnabled(entry, enabled))
+
+      if (profileEpoch.current !== epoch) {
+        return
+      }
+
+      if (!written) {
+        dropPending(serverName)
+      } else if (enabled) {
         void fleet.runProbe(serverName)
       }
 
       return
     }
 
-    if (profilePending) {
-      return
-    }
-
+    // A plugin server, or a config server whose config has not arrived yet (the page paints last-known
+    // cards first): the per-server endpoint needs no config to build the save.
     try {
       await saveMcpServerEnabled(serverName, enabled, profile ?? undefined)
       void queryClient.invalidateQueries({ queryKey: pluginServersQueryKey(profile ?? null) })
+      // A config read in flight during the write carries the old value; replace it with a fresh one.
+      await queryClient.cancelQueries({ queryKey: hermesConfigKey(profile ?? undefined) })
+      void refetchConfigQuery()
       void silentReload()
       if (enabled) {
         void fleet.runProbe(serverName)
       }
     } catch (err) {
+      if (profileEpoch.current === epoch) {
+        dropPending(serverName)
+      }
+
       notifyError(err, m.saveFailed)
     }
   }
@@ -419,6 +463,7 @@ export function useMcpServers({ gateway, pluginServers, profile }: UseMcpServers
     configLoading,
     costFor: fleet.costFor,
     names,
+    pendingEnabled,
     probes: fleet.probes,
     profilePending,
     refetchConfig: () => void refetchConfigQuery(),
@@ -434,4 +479,14 @@ export function useMcpServers({ gateway, pluginServers, profile }: UseMcpServers
     toolCounts: fleet.toolCounts,
     usageByServer: fleet.usageByServer
   }
+}
+
+function withoutKeys(record: Readonly<Record<string, boolean>>, keys: readonly string[]): Record<string, boolean> {
+  const next = { ...record }
+
+  for (const key of keys) {
+    delete next[key]
+  }
+
+  return next
 }

@@ -113,10 +113,13 @@ export function ConnectorsTab({
 
   const lastKnownServers = useMemo(() => seedLocalServers(profile), [profile])
 
-  const servers = useMemo(
-    () => [...(mcp.configLoading ? lastKnownServers : local), ...pluginServers],
-    [lastKnownServers, local, mcp.configLoading, pluginServers]
-  )
+  const servers = useMemo(() => {
+    const pending = mcp.pendingEnabled
+
+    return [...(mcp.configLoading ? lastKnownServers : local), ...pluginServers].map(server =>
+      server.name in pending ? { ...server, enabled: pending[server.name] } : server
+    )
+  }, [lastKnownServers, local, mcp.configLoading, mcp.pendingEnabled, pluginServers])
 
   useEffect(() => {
     if (!mcp.configLoading) {
